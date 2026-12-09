@@ -192,7 +192,8 @@ fn apex_pro_mini(d: &HidDev, pid: u16) -> Option<DeviceStatus> {
         charging,
         // One entry for the receiver and the cable (1626, #146); the cable's wins.
         via: if pid == 0x1626 { "USB cable".into() } else { "2.4 GHz receiver".into() },
-        ..headset(0x1624, "SteelSeries Apex Pro Mini Wireless")
+        // 1630 is the TKL Wireless receiver: the same FFC1 input collection, not confirmed.
+        ..if pid == 0x1630 { headset(0x1630, "SteelSeries Apex Pro TKL Wireless") } else { headset(0x1624, "SteelSeries Apex Pro Mini Wireless") }
     })
 }
 
@@ -375,7 +376,7 @@ fn models() -> Vec<(Vec<u16>, AcceptFn, PollFn)> {
         (vec![0x1830, 0x1872], iface3, rival),
         (vec![0x172B, 0x1726], iface0, rival),
         (vec![0x1880], iface2, rival_pro),
-        (vec![0x1624, 0x1626], page_ffc1, apex_pro_mini),
+        (vec![0x1624, 0x1626, 0x1630], page_ffc1, apex_pro_mini),
     ]
 }
 

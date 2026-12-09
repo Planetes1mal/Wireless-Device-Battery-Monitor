@@ -41,9 +41,11 @@ const PID: u16 = 0x0AF7;
 const REPORT: u8 = 0x51;
 
 /// (PID, frame prefix, name, PRO X 2 fixed request as fallback)
-const MODELS: [(u16, &[u8], &str, bool); 3] = [
+const MODELS: [(u16, &[u8], &str, bool); 4] = [
     (PID, &[REPORT], "Logitech G PRO X 2 LIGHTSPEED", true),
     (0x0B18, &[0x50, 0x23], "Logitech G522 LIGHTSPEED", false), (0x0B35, &[0x50, 0x23], "Logitech ASTRO A20 X", false),
+    // Wire dump and a local build from its owner (Discord): level and charging read on the dongle.
+    (0x0B45, &[0x50, 0x23], "Logitech G PRO X 3 LIGHTSPEED", false),
 ];
 const SW: u8 = 0x0B;
 /// The receiver's bridge function with the id it acknowledges (11); only the headset's message carries SW.

@@ -22,6 +22,17 @@ pub fn parse_actions(r: &[u8]) -> Option<i32> {
     (r.len() >= 4 && r[..3] == [0x55, 0x65, 0x00] && (1..=100).contains(&r[3])).then(|| i32::from(r[3]))
 }
 
+/// K06S: `55 65 00` is answered at once with a constant 100 in that place; the level comes a few
+/// seconds later as `55 10 09 01 LL` (its owner's log: 13 % on the headset, 100 % in the first
+/// report).
+pub fn parse_k06s(r: &[u8]) -> Option<i32> {
+    (r.len() >= 5 && r[..4] == [0x55, 0x10, 0x09, 0x01] && (1..=100).contains(&r[4])).then(|| i32::from(r[4]))
+}
+
+const K06S: u16 = 0xF002;
+/// The K06S's level report takes 6 to 9 s; a headset that is off sends nothing.
+const K06S_MS: u64 = 10_000;
+
 /// The level in a reply to `55 10 01`, when the headset is on its 2.4 GHz link.
 pub fn parse_status(r: &[u8]) -> Option<i32> {
     let ok = r.len() >= 8 && r[..3] == [0x55, 0x10, 0x01] && r[4] == 0x01 && r[7] & 0x7F <= 100;
@@ -64,8 +75,11 @@ fn poll_c001(ctx: &mut PollContext) {
     ctx.add(s, VID, K03S_C001);
 }
 
-fn read(c: &HidColl) -> Option<i32> {
+fn read(c: &HidColl, pid: u16) -> Option<i32> {
     let d = HidDev::open(c)?;
+    if pid == K06S {
+        return d.ask(&[0x55, 0x65, 0x00], K06S_MS, parse_k06s);
+    }
     d.ask(&[0x55, 0x65, 0x00], REPLY_MS, parse_actions).or_else(|| d.ask(&[0x55, 0x10, 0x01], REPLY_MS, parse_status))
 }
 
@@ -78,7 +92,7 @@ pub fn poll(ctx: &mut PollContext) {
         let colls = ctx.find(VID, pid, |c| {
             matches!(c.page(), 0xFF90 | 0xFF82 | 0xFF00) && c.usage() == 0x0001 && c.in_len() == LEN && c.out_len() == LEN
         });
-        let Some(percent) = colls.iter().find_map(read) else { continue };
+        let Some(percent) = colls.iter().find_map(|c| read(c, pid)) else { continue };
         let s = DeviceStatus {
             key: format!("xiberia:{pid:04x}"),
             name: name.into(),
@@ -103,6 +117,14 @@ mod tests {
         assert_eq!(parse_c001(&[0x55, 0x65, 100, 0x04]), Some((100, true)));
         assert_eq!(parse_c001(&[0x55, 0x65, 79, 0x1A]), None); // off
         assert_eq!(parse_c001(&[0x55, 0x65, 0x01, 0x00]), None); // the request read back
+    }
+
+    #[test]
+    fn k06s_takes_the_late_report_not_the_constant_100() {
+        assert_eq!(parse_k06s(&[0x55, 0x65, 0x00, 0x64, 0x00]), None);
+        assert_eq!(parse_k06s(&[0x55, 0x10, 0x09, 0x01, 0x0D, 0x00]), Some(13));
+        assert_eq!(parse_k06s(&[0x55, 0x10, 0x09, 0x01, 0x2C]), Some(44));
+        assert_eq!(parse_k06s(&[0x55, 0x10, 0x09, 0x01, 0x00]), None);
     }
 
     #[test]
