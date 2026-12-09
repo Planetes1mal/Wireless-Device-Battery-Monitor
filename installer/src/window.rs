@@ -530,8 +530,10 @@ impl Ui {
                         _ => (String::new(), t.dim),
                     };
                     let tag = if r.prerelease { format!("{tag} ({})", tr("pre-release")) } else { tag };
-                    b.text(&tag, nf, c, rect(rr.left + self.px(100.0), yy, self.px(300.0), row_h), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                    b.text(&tr("Install"), nf, t.accent, rect(rr.right - self.px(90.0), yy, self.px(78.0), row_h), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                    let install_w = self.px(96.0);
+                    let tag_w = (rr.right - rr.left - self.px(116.0) - install_w).max(self.px(120.0));
+                    b.text(&tag, nf, c, rect(rr.left + self.px(100.0), yy, tag_w, row_h), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    b.text(&tr("Install"), nf, t.accent, rect(rr.right - install_w - self.px(12.0), yy, install_w, row_h), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
                     self.hits.add(rr, id);
                     yy += row_h;
                 }
@@ -585,7 +587,7 @@ impl Ui {
         };
         b.text(&note, lf, if purge { t.orange } else { t.faint }, rect(p + self.px(34.0), y, w - 2 * p - self.px(40.0), self.px(36.0)), DT_LEFT | DT_WORDBREAK);
         let fy = self.footer_y(h) + dy;
-        let bw = self.px(120.0);
+        let bw = self.px(136.0);
         self.btn(b, rect(w - p - bw, fy, bw, self.px(32.0)), &tr("Uninstall"), true, ID_CONFIRM_UNINSTALL, true);
         self.btn(b, rect(w - p - bw - self.px(8.0) - self.px(96.0), fy, self.px(96.0), self.px(32.0)), &tr("Cancel"), false, ID_BACK, true);
     }
@@ -817,7 +819,7 @@ pub fn run(ed: Edition, payload: &'static [u8], o: &Opts) -> i32 {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hIcon: LoadIconW(Some(hinst.into()), PCWSTR(std::ptr::dangling::<u16>())).unwrap_or_default(),
+            hIcon: LoadIconW(Some(hinst.into()), PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default(),
             lpszClassName: CLASS,
             ..Default::default()
         };

@@ -219,7 +219,8 @@ fn cpu_load(prev: &mut Option<(u64, u64)>) -> Option<i32> {
     // Kernel time includes idle, so busy = kernel + user - idle.
     let i = filetime(&idle);
     let (k, u) = (filetime(&kernel), filetime(&user));
-    let (busy, total) = (k + u - i, k + u);
+    let total = k.saturating_add(u);
+    let busy = total.saturating_sub(i);
     let Some((prev_busy, prev_total)) = *prev else {
         *prev = Some((busy, total));
         return None;

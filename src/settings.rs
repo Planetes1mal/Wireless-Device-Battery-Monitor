@@ -877,6 +877,8 @@ const DEVICE_SUBKEYS: &[&str] = &[
     "BudsLayout",
     "IconColor",
     "IconFile",
+    "CardBgFile",
+    "CardBgDim",
     "CardOpen",
     "Hover",
     "CardOnClick",
@@ -1610,7 +1612,7 @@ pub fn append_device_menus(
                         for j in targets {
                             let other = all[j];
                             let gone = if j < devices.len() { String::new() } else { format!(", {}", tr("Disconnected")) };
-                            let label = format!("{} ({}{gone})", other.name, other.via);
+                            let label = format!("{} ({}{gone})", other.name, tr(&other.via));
                             let _ = AppendMenuW(join, MF_STRING, MERGE_ID_BASE + i * MERGE_STRIDE + j, &hs(&label));
                         }
                         let n = windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(sub));

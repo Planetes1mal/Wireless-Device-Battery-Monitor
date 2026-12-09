@@ -6242,7 +6242,11 @@ impl App {
     /// closes it, like Windows 11's Control Center. Clicks on the card (chart scrubbing, its menu)
     /// and on our strips (where click_device handles the toggle) are left alone.
     fn outside_click(&mut self, pt: POINT) {
-        if self.card_pinned.is_none() || self.card_dismiss != settings::CardDismiss::OutsideClick {
+        if self.card_pinned.is_none()
+            || self.card_dismiss != settings::CardDismiss::OutsideClick
+            || self.card_menu
+            || batteryhub::dpi_inline::is_open()
+        {
             return;
         }
         if Self::point_in_window(self.card, pt) || self.strip_windows().any(|s| Self::point_in_window(s, pt)) {
@@ -6419,31 +6423,24 @@ impl App {
         });
     }
 
-    /// Right click on a DPI chip: its menu ("Modify DPI") opens at the cursor, and choosing it puts
-    /// the in-place editor onto that chip. Returns false when the click was not on a chip (the
-    /// window's own context menu opens then).
-    fn card_right_click(&mut self) -> bool {
-        let Some(content) = self.card_anim.content.clone() else { return false };
-        let Some((slot, value)) = self.card_dpi_slot(&content) else { return false };
-        let Some(d) = self.devices.get(&content.key) else { return false };
-        let Some((vid, pid)) = d.status.hw else { return false };
-        let Some(hit) = content.dpi_hits.iter().find(|h| h.stage == slot) else { return false };
+    /// Right click on a DPI chip: prepares the chip target and sets `card_menu = true` so the
+    /// modal menu can run outside the `APP` borrow (keeping polling and other messages alive).
+    fn begin_card_dpi_menu(&mut self) -> Option<(HWND, u16, u16, usize, u16, String, RECT)> {
+        let content = self.card_anim.content.clone()?;
+        let (slot, value) = self.card_dpi_slot(&content)?;
+        let d = self.devices.get(&content.key)?;
+        let (vid, pid) = d.status.hw?;
+        let hit = content.dpi_hits.iter().find(|h| h.stage == slot)?;
         let (mut pt, mut rc) = (POINT::default(), RECT::default());
         unsafe {
             if GetCursorPos(&mut pt).is_err() || GetWindowRect(self.card, &mut rc).is_err() {
-                return false;
+                return None;
             }
         }
         let anchor = RECT { left: rc.left + hit.x0, top: rc.top + hit.y0, right: rc.left + hit.x1, bottom: rc.top + hit.y1 };
         // The card must stay while the menu is open and while the editor has the keyboard.
         self.card_menu = true;
-        let chosen = unsafe { show_dpi_menu(self.card) };
-        self.card_menu = false;
-        if !chosen {
-            return true;
-        }
-        batteryhub::dpi_inline::open(self.main, WM_DPI_DONE, vid, pid, slot, value, content.key.clone(), anchor);
-        true
+        Some((self.main, vid, pid, slot, value, content.key, anchor))
     }
 
     /// A DPI write finished: the device shows the stages the mouse reports now.
@@ -7908,7 +7905,7 @@ impl App {
 
 /// A check or download is running (the menu item is greyed out meanwhile).
 static UPDATE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-const UPDATE_TITLE: &str = "BatteryHub - Check for updates";
+const UPDATE_TITLE: &str = n_("BatteryHub - Check for updates");
 
 /// The running check was started automatically: only "a new update is available" is shown.
 static UPDATE_SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -8934,7 +8931,9 @@ unsafe fn show_dpi_menu(owner: HWND) -> bool {
         let _ = AppendMenuW(menu, MF_STRING, ID_DPI_EDIT, &windows::core::HSTRING::from(tr("Modify DPI")));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(owner);
         let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTBUTTON, pt.x, pt.y, None, owner, None);
+        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
         cmd.0 as usize == ID_DPI_EDIT
     }
@@ -10943,8 +10942,13 @@ extern "system" fn card_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             WM_RBUTTONUP => {
                 // On a DPI chip: its "Modify DPI" menu; anywhere else the window's menu.
                 batteryhub::dpi_inline::close();
-                let chip = with_app(|a| a.card_right_click());
-                if !chip.unwrap_or(false) {
+                if let Some((main, vid, pid, slot, value, key, anchor)) = with_app(|a| a.begin_card_dpi_menu()).flatten() {
+                    let chosen = show_dpi_menu(main);
+                    with_app(|a| a.card_menu = false);
+                    if chosen {
+                        batteryhub::dpi_inline::open(main, WM_DPI_DONE, vid, pid, slot, value, key, anchor);
+                    }
+                } else {
                     show_menu(None);
                 }
                 LRESULT(0)
@@ -11462,6 +11466,13 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                         let _ = DestroyWindow(a.strip);
                     }
                     a.remove_tray();
+                    if let Some(icon) = a.app_icon.take() {
+                        let _ = Shell_NotifyIconW(NIM_DELETE, &a.tray_data(APP_UID));
+                        let _ = DestroyIcon(icon);
+                    }
+                    for (_, f) in a.ring_fonts.drain(..) {
+                        let _ = DeleteObject(HGDIOBJ(f.0));
+                    }
                 });
                 PostQuitMessage(0);
                 LRESULT(0)
@@ -11501,12 +11512,18 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     with_app(|a| {
                         a.last_place = Default::default();
                         a.painted_for = Default::default();
-                        a.tray.clear();
+                        for (_, (_, icon)) in a.tray.drain() {
+                            let _ = DestroyIcon(icon);
+                        }
+                        if let Some(icon) = a.app_icon.take() {
+                            let _ = DestroyIcon(icon);
+                        }
                         a.tray_space = Default::default();
                         a.tick();
                         if a.fallback {
                             a.sync_tray();
                         }
+                        a.sync_app_icon();
                     });
                     return LRESULT(0);
                 }
@@ -11570,8 +11587,6 @@ fn main() {
         }
         watch_memory();
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        // No text input anywhere: skip loading the IME / text services framework.
-        let _ = windows::Win32::UI::Input::Ime::ImmDisableIME(u32::MAX);
 
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let arrow = LoadCursorW(None, IDC_ARROW).unwrap_or_default();

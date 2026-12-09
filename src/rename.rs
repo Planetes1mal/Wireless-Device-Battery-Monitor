@@ -219,10 +219,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let r = &*(lp.0 as *const RECT);
                 with(|d| {
                     d.s = (wp.0 & 0xFFFF) as f32 / 96.0;
-                    d.fonts.clear();
                 });
                 let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-                with(|d| d.layout());
+                with(|d| {
+                    let _old_fonts = std::mem::take(&mut d.fonts);
+                    d.layout();
+                });
                 LRESULT(0)
             }
             WM_DESTROY => {

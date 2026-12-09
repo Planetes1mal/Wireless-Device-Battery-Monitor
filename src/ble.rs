@@ -353,8 +353,9 @@ pub fn read_gatt_battery(addr: u64) -> Option<u8> {
         // Linked before: dropped, opened again at the next read (after a short pause).
         m.remove(&addr);
         drop(m);
-        if let Ok(mut f) = gatt_failed().lock() {
-            let back = Instant::now() - std::time::Duration::from_secs(GATT_RETRY_SECS - GATT_RETRY_KNOWN_SECS);
+        if let Ok(mut f) = gatt_failed().lock()
+            && let Some(back) = Instant::now().checked_sub(std::time::Duration::from_secs(GATT_RETRY_SECS - GATT_RETRY_KNOWN_SECS))
+        {
             insert_bounded(&mut f, addr, back, |t| *t, GATT_RETRY_SECS, 64);
         }
     } else if let Ok(mut f) = gatt_failed().lock() {

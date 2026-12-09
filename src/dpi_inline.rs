@@ -186,13 +186,18 @@ impl Editor {
         }
     }
 
-    fn save(&mut self) {
-        let Ok(v) = self.text().trim().parse::<u16>() else { return self.bad() };
+    fn save(&mut self) -> bool {
+        let Ok(v) = self.text().trim().parse::<u16>() else {
+            self.bad();
+            return false;
+        };
         if !(100..=20000).contains(&v) {
-            return self.bad();
+            self.bad();
+            return false;
         }
         if crate::drivers::razer::BUSY.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            return self.bad();
+            self.bad();
+            return false;
         }
         let (vid, pid, slot, key) = (self.vid, self.pid, self.slot, self.key.clone());
         crate::window_results::spawn(self.owner, self.msg, move || {
@@ -200,15 +205,7 @@ impl Editor {
             crate::drivers::razer::BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
             (key, dpi)
         });
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
-    }
-
-    fn close(&self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
+        true
     }
 }
 
@@ -232,9 +229,11 @@ pub fn pre_translate(msg: &MSG) -> bool {
         return false;
     }
     if msg.wParam.0 == VK_RETURN.0 as usize {
-        with(|e| e.save());
+        if with(|e| e.save()).unwrap_or(false) {
+            close();
+        }
     } else {
-        with(|e| e.close());
+        close();
     }
     true
 }
@@ -277,11 +276,26 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_ACTIVATE => {
                 let kind = wp.0 & 0xFFFF;
-                with(|e| {
+                let should_close = with(|e| {
                     if kind == WA_ACTIVE || kind == WA_CLICKACTIVE {
                         e.active = true;
-                    } else if e.active {
-                        e.close();
+                        false
+                    } else {
+                        e.active
+                    }
+                })
+                .unwrap_or(false);
+                if should_close {
+                    close();
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                ED.with(|e| {
+                    if let Ok(mut guard) = e.try_borrow_mut()
+                        && guard.as_ref().is_some_and(|ed| ed.hwnd == hwnd)
+                    {
+                        *guard = None;
                     }
                 });
                 LRESULT(0)
