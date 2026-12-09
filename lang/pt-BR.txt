@@ -495,3 +495,4 @@ Card background... = Fundo do cartão...
 Use the plain card background = Usar o fundo simples do cartão
 Card colour over the picture = Cor do cartão sobre a imagem
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = O BatteryHub deve instalar novas versões sozinho?\n\nAo iniciar e encontrar uma nova versão, ele a baixa do GitHub, confere a soma SHA-256 e a instala em segundo plano, sem perguntar. Suas configurações e a inicialização automática são mantidas.\n\nVocê pode mudar isso a qualquer momento no menu do widget (Configurações).
+BatteryHub - Check for updates = BatteryHub - Verificar atualizações

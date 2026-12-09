@@ -126,7 +126,7 @@ fn user_files(dir: &Path) -> Vec<Language> {
             Some(l)
         })
         .collect();
-    out.sort_by(|a, b| a.code.cmp(&b.code));
+    out.sort_by(|a, b| a.code.cmp(&b.code).then_with(|| a.file.cmp(&b.file)));
     out
 }
 
@@ -262,11 +262,26 @@ fn with_separator(number: &str, separator: char) -> String {
 }
 
 pub fn fill(text: &str, args: &[(&str, &str)]) -> String {
-    let mut s = text.to_string();
-    for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        if let Some(j) = after.find('}') {
+            let key = &after[..j];
+            if !key.contains('{')
+                && let Some((_, val)) = args.iter().find(|(k, _)| *k == key)
+            {
+                out.push_str(val);
+                rest = &after[j + 1..];
+                continue;
+            }
+        }
+        out.push('{');
+        rest = after;
     }
-    s
+    out.push_str(rest);
+    out
 }
 
 /// Writes a template for a new language (every text, with the current language's translation or

@@ -499,3 +499,4 @@ Card background... = Fundalul cardului...
 Use the plain card background = Folosește fundalul simplu al cardului
 Card colour over the picture = Culoarea cardului peste imagine
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = Să instaleze BatteryHub singur versiunile noi?\n\nLa pornire, dacă găsește o versiune nouă, o descarcă de pe GitHub, verifică suma SHA-256 și o instalează în fundal, fără să întrebe. Setările și pornirea automată se păstrează.\n\nPoți schimba oricând din meniul widgetului (Setări).
+BatteryHub - Check for updates = BatteryHub - Verifică actualizările
