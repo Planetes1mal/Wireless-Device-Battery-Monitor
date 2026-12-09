@@ -8316,6 +8316,27 @@ fn autostart_name() -> &'static str {
     batteryhub::install::TASKBAR.run_value.unwrap_or("BatteryHub Taskbar")
 }
 
+/// This exe is set to "Run this program as an administrator", which keeps Windows from starting it
+/// at sign-in (issue #1171).
+fn autostart_blocked() -> bool {
+    batteryhub::install::marked_run_as_admin(std::path::Path::new(&ui::exe_path()))
+}
+
+const AUTOSTART_BLOCKED_LABEL: &str = n_("Automatically start with Windows (blocked: runs as administrator)");
+const AUTOSTART_BLOCKED_NOTICE: &str = n_("BatteryHub cannot start with Windows right now.\n\nIt is set to \"Run this program as an administrator\". Windows does not start such programs when you sign in, so the autostart entry is skipped.\n\nBatteryHub does not need administrator rights. To fix this, right-click batteryhub-taskbar.exe, open Properties > Compatibility, untick \"Run this program as an administrator\" (also under \"Change settings for all users\"), and click OK.");
+
+/// Says why autostart cannot work while the exe is marked to run as administrator.
+fn admin_autostart_notice() {
+    unsafe {
+        MessageBoxW(
+            None,
+            &windows::core::HSTRING::from(tr(AUTOSTART_BLOCKED_NOTICE)),
+            &windows::core::HSTRING::from(tr("Automatically start with Windows")),
+            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
+        );
+    }
+}
+
 fn save_dword(name: &str, value: u32) {
     if let Some(k) = batteryhub::install::create(batteryhub::install::HKCU, SETTINGS_KEY) {
         k.set_dword(name, value);
@@ -9432,12 +9453,13 @@ unsafe fn show_menu_once(
                     icons.set(settings_menu, n as u32, true, ui::glyph::LANGUAGE);
                 }
                 let _ = AppendMenuW(settings_menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-                let _ = AppendMenuW(
-                    settings_menu,
-                    MF_STRING | check(ui::autostart_enabled(autostart_name())),
-                    ID_AUTOSTART,
-                    &windows::core::HSTRING::from(tr("Automatically start with Windows")),
-                );
+                let autostart = ui::autostart_enabled(autostart_name());
+                let autostart_label = if autostart && autostart_blocked() {
+                    tr(AUTOSTART_BLOCKED_LABEL)
+                } else {
+                    tr("Automatically start with Windows")
+                };
+                let _ = AppendMenuW(settings_menu, MF_STRING | check(autostart), ID_AUTOSTART, &windows::core::HSTRING::from(autostart_label));
                 icons.set(settings_menu, ID_AUTOSTART as u32, false, ui::glyph::POWER);
                 let _ = AppendMenuW(settings_menu, MF_STRING | check(auto_update()), ID_AUTO_UPDATE, &windows::core::HSTRING::from(tr("Automatically check for updates")));
                 icons.set(settings_menu, ID_AUTO_UPDATE as u32, false, ui::glyph::SYNC);
@@ -9804,6 +9826,9 @@ unsafe fn show_menu_once(
                     if on {
                         // A "disabled" state left in Task Manager would keep it from starting.
                         batteryhub::util::reg_delete_value(batteryhub::install::STARTUP_APPROVED_KEY, autostart_name());
+                        if autostart_blocked() {
+                            std::thread::spawn(admin_autostart_notice);
+                        }
                     }
                 }
                 ID_ON_CHANGE => {
@@ -11665,6 +11690,15 @@ fn main() {
                 free_notice();
                 silent_update_question();
             });
+        }
+        // Autostart is on but cannot work (marked to run as administrator): say so once, as the
+        // user had to start BatteryHub by hand to see it.
+        if ui::autostart_enabled(autostart_name())
+            && autostart_blocked()
+            && batteryhub::util::reg_get_dword(SETTINGS_KEY, "AdminAutostartNotice").is_none()
+        {
+            save_dword("AdminAutostartNotice", 1);
+            std::thread::spawn(admin_autostart_notice);
         }
         // Started by the setup after an update: say so once.
         if let Some(old) = batteryhub::util::reg_get_string(SETTINGS_KEY, "UpdatedFrom") {
