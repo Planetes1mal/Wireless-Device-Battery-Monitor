@@ -6440,7 +6440,7 @@ impl App {
         let anchor = RECT { left: rc.left + hit.x0, top: rc.top + hit.y0, right: rc.left + hit.x1, bottom: rc.top + hit.y1 };
         // The card must stay while the menu is open and while the editor has the keyboard.
         self.card_menu = true;
-        Some((self.main, vid, pid, slot, value, content.key, anchor))
+        Some((self.main, vid, pid, slot, value, content.key.clone(), anchor))
     }
 
     /// A DPI write finished: the device shows the stages the mouse reports now.
@@ -11513,7 +11513,7 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     with_app(|a| {
                         a.last_place = Default::default();
                         a.painted_for = Default::default();
-                        for (_, (_, icon)) in a.tray.drain() {
+                        for (_, icon) in std::mem::take(&mut a.tray).into_values() {
                             let _ = DestroyIcon(icon);
                         }
                         if let Some(icon) = a.app_icon.take() {
