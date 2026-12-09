@@ -466,6 +466,7 @@ mod tests {
         assert!(!l.texts.contains_key("Empty"));
         assert_eq!(l.texts.get("A\nB").map(String::as_str), Some("C\nD"));
         assert_eq!(fill("{name}: {level}%", &[("name", "Mouse"), ("level", "40")]), "Mouse: 40%");
+        assert_eq!(fill("{name}: {level}%", &[("name", "{level}"), ("level", "40")]), "{level}: 40%");
         assert_eq!(tr("Text that has no translation"), "Text that has no translation");
     }
 

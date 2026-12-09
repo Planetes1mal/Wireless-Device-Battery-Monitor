@@ -8876,7 +8876,8 @@ unsafe fn choose_icon(owner: HWND, title: &str) -> Option<String> {
     use windows::Win32::UI::Controls::Dialogs::{
         OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW, GetOpenFileNameW,
     };
-    let filter: Vec<u16> = "Icon files\0*.ico;*.png;*.bmp;*.gif;*.jpg;*.jpeg\0All files\0*.*\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = format!("{}\0*.ico;*.png;*.bmp;*.gif;*.jpg;*.jpeg\0{}\0*.*\0\0", tr("Icon and image files"), tr("All files"))
+        .encode_utf16().collect();
     let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
     let mut file = vec![0u16; 32768];
     let mut ofn = OPENFILENAMEW {
@@ -8903,7 +8904,7 @@ unsafe fn choose_sound(owner: HWND) -> Option<String> {
     use windows::Win32::UI::Controls::Dialogs::{
         GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
-    let filter: Vec<u16> = "Wave audio (*.wav)\0*.wav\0All files\0*.*\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = format!("{}\0*.wav\0{}\0*.*\0\0", tr("WAV audio (*.wav)"), tr("All files")).encode_utf16().collect();
     let title: Vec<u16> = tr("Import sound file (.wav)...").encode_utf16().chain(Some(0)).collect();
     let mut file = vec![0u16; 32768];
     let mut ofn = OPENFILENAMEW {

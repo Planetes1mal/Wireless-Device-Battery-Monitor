@@ -73,10 +73,10 @@ pub fn is_open() -> bool {
 #[allow(clippy::too_many_arguments)]
 pub fn open(owner: HWND, msg: u32, vid: u16, pid: u16, slot: usize, value: u16, key: String, anchor: RECT) {
     unsafe {
-        if let Some(h) = wnd() {
-            let _ = DestroyWindow(h);
+        close();
+        if wnd().is_some() {
+            return;
         }
-        ED.with(|e| *e.borrow_mut() = None);
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -211,10 +211,11 @@ impl Editor {
 
 /// Closes the editor without saving (a click elsewhere on the card).
 pub fn close() {
-    if let Some(h) = wnd() {
-        unsafe {
-            let _ = DestroyWindow(h);
-        }
+    // Keep the fonts alive through child destruction. Taking the editor first
+    // also prevents WM_ACTIVATE from closing the same window reentrantly.
+    let Some(editor) = ED.with(|slot| slot.try_borrow_mut().ok()?.take()) else { return };
+    if unsafe { DestroyWindow(editor.hwnd).is_err() && IsWindow(Some(editor.hwnd)).as_bool() } {
+        ED.with(|slot| *slot.borrow_mut() = Some(editor));
     }
 }
 
@@ -290,7 +291,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 LRESULT(0)
             }
-            WM_DESTROY => {
+            WM_NCDESTROY => {
                 ED.with(|e| {
                     if let Ok(mut guard) = e.try_borrow_mut()
                         && guard.as_ref().is_some_and(|ed| ed.hwnd == hwnd)
@@ -298,7 +299,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         *guard = None;
                     }
                 });
-                LRESULT(0)
+                DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_DPICHANGED => {
                 let r = &*(lp.0 as *const RECT);

@@ -496,3 +496,6 @@ Use the plain card background = Egyszerű kártyaháttér használata
 Card colour over the picture = A kártya színe a kép felett
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = Telepítse a BatteryHub magától az új verziókat?\n\nIndításkor, ha új verziót talál, letölti a GitHubról, ellenőrzi az SHA-256 ellenőrző összegét, és kérdezés nélkül, a háttérben telepíti. A beállításai és az automatikus indítás megmaradnak.\n\nEzt bármikor megváltoztathatja a widget menüjében (Beállítások).
 BatteryHub - Check for updates = BatteryHub - Frissítések keresése
+Icon and image files = Ikon- és képfájlok
+WAV audio (*.wav) = WAV-hang (*.wav)
+All files = Minden fájl
