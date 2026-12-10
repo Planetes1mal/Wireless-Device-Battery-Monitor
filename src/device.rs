@@ -669,6 +669,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     drivers::ajazz_aj139::poll(&mut ctx);
     drivers::hyperx_core::poll(&mut ctx);
     drivers::areson::poll(&mut ctx);
+    drivers::havit_houyi::poll(&mut ctx);
     drivers::razer_nari::poll(&mut ctx);
     drivers::rog_pelta::poll(&mut ctx);
     drivers::rog_strix_go::poll(&mut ctx);
@@ -929,6 +930,7 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     drivers::ajazz_aj139::poll(&mut ctx);
     drivers::hyperx_core::poll(&mut ctx);
     drivers::areson::poll(&mut ctx);
+    drivers::havit_houyi::poll(&mut ctx);
     drivers::razer_nari::poll(&mut ctx);
     drivers::rog_pelta::poll(&mut ctx);
     drivers::rog_strix_go::poll(&mut ctx);
