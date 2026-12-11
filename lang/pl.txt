@@ -527,3 +527,4 @@ Move several at once = Przenieś kilka naraz
 Untick all = Odznacz wszystkie
 Move the ticked ones to: = Przenieś zaznaczone:
 Where I click = Tam, gdzie kliknę
+Each device as its own widget = Każde urządzenie jako osobny widżet

@@ -527,3 +527,4 @@ Move several at once = Flytta flera på en gång
 Untick all = Avmarkera alla
 Move the ticked ones to: = Flytta de markerade till:
 Where I click = Där jag klickar
+Each device as its own widget = Varje enhet som egen widget

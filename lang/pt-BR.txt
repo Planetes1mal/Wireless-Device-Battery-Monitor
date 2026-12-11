@@ -527,3 +527,4 @@ Move several at once = Mover vários de uma vez
 Untick all = Desmarcar tudo
 Move the ticked ones to: = Mover os marcados para:
 Where I click = Onde eu clicar
+Each device as its own widget = Cada dispositivo como um widget próprio

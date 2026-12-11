@@ -527,3 +527,4 @@ Move several at once = Přesunout několik najednou
 Untick all = Zrušit zaškrtnutí
 Move the ticked ones to: = Zaškrtnuté přesunout:
 Where I click = Kam kliknu
+Each device as its own widget = Každé zařízení jako samostatný widget

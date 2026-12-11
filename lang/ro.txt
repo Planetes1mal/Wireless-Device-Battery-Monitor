@@ -531,3 +531,4 @@ Move several at once = Mută mai multe odată
 Untick all = Debifează tot
 Move the ticked ones to: = Mută cele bifate:
 Where I click = Unde dau clic
+Each device as its own widget = Fiecare dispozitiv ca widget separat

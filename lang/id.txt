@@ -527,3 +527,4 @@ Move several at once = Pindahkan beberapa sekaligus
 Untick all = Hapus semua centang
 Move the ticked ones to: = Pindahkan yang dicentang ke:
 Where I click = Tempat saya klik
+Each device as its own widget = Setiap perangkat sebagai widget sendiri

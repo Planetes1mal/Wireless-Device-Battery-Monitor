@@ -527,3 +527,4 @@ Move several at once = Birkaçını birden taşı
 Untick all = Tüm işaretleri kaldır
 Move the ticked ones to: = İşaretlileri şuraya taşı:
 Where I click = Tıkladığım yere
+Each device as its own widget = Her cihaz ayrı bir widget

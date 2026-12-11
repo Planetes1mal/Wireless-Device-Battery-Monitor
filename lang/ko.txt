@@ -527,3 +527,4 @@ Move several at once = 여러 개 한 번에 이동
 Untick all = 모두 선택 해제
 Move the ticked ones to: = 선택한 항목 이동 위치:
 Where I click = 클릭하는 곳
+Each device as its own widget = 장치마다 별도 위젯

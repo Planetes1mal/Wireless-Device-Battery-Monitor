@@ -527,3 +527,4 @@ Move several at once = একসাথে কয়েকটি সরান
 Untick all = সব থেকে টিক তুলুন
 Move the ticked ones to: = টিক দেওয়াগুলো সরান:
 Where I click = যেখানে ক্লিক করব
+Each device as its own widget = প্রতিটি ডিভাইস আলাদা উইজেট হিসেবে

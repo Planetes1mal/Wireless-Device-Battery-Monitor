@@ -527,3 +527,4 @@ Move several at once = Mehrere auf einmal verschieben
 Untick all = Alle abwählen
 Move the ticked ones to: = Ausgewählte verschieben:
 Where I click = Wohin ich klicke
+Each device as its own widget = Jedes Gerät als eigenes Widget

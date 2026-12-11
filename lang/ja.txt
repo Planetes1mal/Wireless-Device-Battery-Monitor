@@ -527,3 +527,4 @@ Move several at once = 複数をまとめて移動
 Untick all = すべてのチェックを外す
 Move the ticked ones to: = チェックした項目の移動先:
 Where I click = クリックした場所
+Each device as its own widget = デバイスごとに別々のウィジェット

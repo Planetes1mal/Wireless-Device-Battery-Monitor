@@ -527,3 +527,4 @@ Move several at once = Di chuyển nhiều mục cùng lúc
 Untick all = Bỏ chọn tất cả
 Move the ticked ones to: = Chuyển các mục đã chọn đến:
 Where I click = Nơi tôi nhấp
+Each device as its own widget = Mỗi thiết bị một tiện ích riêng

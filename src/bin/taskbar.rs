@@ -383,6 +383,7 @@ const ID_BEDTIME_TEST: usize = 313;
 const ID_LINK_FIRST: usize = 320;
 const LINK_NAMES: [&str; 5] = [n_("Devices"), n_("CPU"), n_("RAM"), n_("GPU"), n_("Network")];
 const ID_UNLINK_ALL: usize = 325;
+const ID_SPLIT_DEVICES: usize = 331;
 /// Where the ticked ones go: a side of the taskbar, or after them wherever the next click is.
 const ID_MOVE_TICKED_FIRST: usize = 326;
 const MOVE_TICKED: [(Option<u32>, &str); 5] = [
@@ -835,6 +836,9 @@ struct App {
     sensor_strips: Vec<(HWND, HWND)>,
     /// Their places (registry key -> layout), read once.
     sensor_lays: RefCell<HashMap<String, Layout>>,
+    /// The device each of the other `sensor_strips` shows ("Each device as its own widget").
+    device_strips: HashMap<isize, String>,
+    split_devices: bool,
     /// Which sensor each of `sensor_strips` shows.
     sensor_kinds: HashMap<isize, DeviceKind>,
     /// A single-item widget held with the left button: (strip, screen x of the press).
@@ -2440,12 +2444,32 @@ impl App {
 
     /// Device `i` of the strip (connected devices in strip order), without copying the list.
     fn visible_at(&self, i: usize) -> Option<&DeviceStatus> {
-        self.order.iter().filter_map(|k| self.devices.get(k)).map(|t| &t.status).filter(|s| s.connected && !self.pool_hidden.contains(&s.key)).nth(i)
+        let off = self.split_off();
+        self.order
+            .iter()
+            .filter_map(|k| self.devices.get(k))
+            .map(|t| &t.status)
+            .filter(|s| s.connected && !self.pool_hidden.contains(&s.key) && !off.contains(&s.key))
+            .nth(i)
     }
 
     fn scale(&self) -> f32 {
         let dpi = unsafe { GetDpiForWindow(self.taskbar) };
         if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+    }
+
+    /// `strip` is being dragged, alone or in the ticked block.
+    fn follows_mouse(&self, strip: HWND) -> bool {
+        self.moving.as_ref().is_some_and(|m| m.0 == strip) || self.moving_mates.iter().any(|m| m.0 == strip)
+    }
+
+    /// With "Each device as its own widget", the devices that have one of `sensor_strips`: all
+    /// shown but the first, which stays in the devices' widget.
+    fn split_off(&self) -> Vec<String> {
+        if !self.split_devices {
+            return Vec::new();
+        }
+        self.visible().into_iter().skip(1).map(|s| s.key).collect()
     }
 
     /// Connected devices shown on the taskbar ("Show on the taskbar" not turned off).
@@ -2569,7 +2593,8 @@ impl App {
     /// The items of one widget: all but its hidden devices, and the "no devices found" glyph
     /// when that leaves none.
     fn widget_items(&self, items: &[Item], hidden: &HashSet<String>) -> Vec<Item> {
-        let mut list: Vec<Item> = items.iter().filter(|it| it.dev.is_none() || !hidden.contains(&it.key)).cloned().collect();
+        let off = self.split_off();
+        let mut list: Vec<Item> = items.iter().filter(|it| it.dev.is_none() || (!hidden.contains(&it.key) && !off.contains(&it.key))).cloned().collect();
         if self.loaded && !self.hide_empty && list.iter().all(|it| it.dev.is_none() && it.key != NONE_KEY) {
             list.insert(0, Item { key: NONE_KEY.into(), dev: None, vis: None, f: 1.0, p: 1.0 });
         }
@@ -2585,6 +2610,10 @@ impl App {
 
     /// The readings of the sensor widget `strip`.
     fn sensor_list_of(&self, strip: HWND) -> Vec<DeviceStatus> {
+        if let Some(key) = self.device_strips.get(&(strip.0 as isize)) {
+            let hidden = self.look_for_bar(self.bar_of(strip)).hidden;
+            return self.visible().into_iter().filter(|s| &s.key == key && !hidden.contains(key)).collect();
+        }
         let kind = self.sensor_kinds.get(&(strip.0 as isize));
         self.sensor_list(self.bar_of(strip)).into_iter().filter(|s| Some(&s.kind) == kind).collect()
     }
@@ -2682,7 +2711,7 @@ impl App {
             bars.extend(self.mirrors.iter().map(|m| m.0));
             // One turned off stays until its sensors have popped out.
             bars.retain(|&b| {
-                self.look_for_bar(b).sources.any() || self.sensor_strips.iter().any(|m| m.0 == b && self.view(m.1).is_some_and(|v| !v.shown.is_empty()))
+                self.split_devices || self.look_for_bar(b).sources.any() || self.sensor_strips.iter().any(|m| m.0 == b && self.view(m.1).is_some_and(|v| !v.shown.is_empty()))
             });
         }
         // On the main taskbar a child of it, like the devices' widget: it goes behind a game with
@@ -2691,8 +2720,10 @@ impl App {
         // others only while they hide themselves, like the devices' copies there.
         let (taskbar, popup, hides) = (self.taskbar, self.strip_popup, taskbar_autohides());
         let child = |bar: HWND| (if bar == taskbar { !popup } else { hides }) && !segmented(bar);
+        let split = self.split_off();
         for (bar, strip) in std::mem::take(&mut self.sensor_strips) {
-            if bars.contains(&bar) && (strip_on(bar, strip, child(bar)) || (strip_on(bar, strip, true) && slid_away(bar))) {
+            let gone = self.device_strips.get(&(strip.0 as isize)).is_some_and(|k| !split.contains(k));
+            if !gone && bars.contains(&bar) && (strip_on(bar, strip, child(bar)) || (strip_on(bar, strip, true) && slid_away(bar))) {
                 self.sensor_strips.push((bar, strip));
             } else {
                 self.drop_sensor_strip(strip);
@@ -2700,6 +2731,17 @@ impl App {
         }
         // One widget per sensor, so each has a place of its own; one without a reading is hidden.
         let mut added = false;
+        for &bar in &bars {
+            for key in &split {
+                if !self.sensor_strips.iter().any(|m| m.0 == bar && self.device_strips.get(&(m.1.0 as isize)) == Some(key))
+                    && let Some(strip) = (if child(bar) { create_strip(bar) } else { create_copy(bar) })
+                {
+                    self.sensor_strips.push((bar, strip));
+                    self.device_strips.insert(strip.0 as isize, key.clone());
+                    added = true;
+                }
+            }
+        }
         for bar in bars {
             for kind in [DeviceKind::Cpu, DeviceKind::Memory, DeviceKind::Gpu, DeviceKind::Network] {
                 if !self.sensor_strips.iter().any(|m| m.0 == bar && self.sensor_kinds.get(&(m.1.0 as isize)) == Some(&kind))
@@ -2733,6 +2775,7 @@ impl App {
         self.mirror_glides.borrow_mut().retain(|g| g.0 != strip);
         self.views.remove(&(strip.0 as isize));
         self.sensor_kinds.remove(&(strip.0 as isize));
+        self.device_strips.remove(&(strip.0 as isize));
         self.squeezed.borrow_mut().remove(&(strip.0 as isize));
         if is_our_strip(strip) {
             unsafe {
@@ -3904,6 +3947,7 @@ impl App {
             Some(DeviceKind::Memory) => "mem",
             _ => "net",
         };
+        let name = self.device_strips.get(&(strip.0 as isize)).map_or_else(|| name.to_string(), |k| format!("dev-{}", k.replace('\\', "_")));
         format!("{}\\{name}", self.sensor_key(self.bar_of(strip)))
     }
 
@@ -3913,7 +3957,8 @@ impl App {
         if let Some(lay) = self.sensor_lays.borrow().get(&key) {
             return lay.clone();
         }
-        let shared = self.sensor_layout(self.bar_of(strip));
+        // A device's widget starts where the devices' one is, a sensor's with the other sensors.
+        let shared = if self.device_strips.contains_key(&(strip.0 as isize)) { self.main_layout() } else { self.sensor_layout(self.bar_of(strip)) };
         let lay = load_layout_at(&key, &self.main_look()).map(|mut l| {
             l.order = shared.order.clone();
             l
@@ -4303,6 +4348,10 @@ impl App {
 
     /// The place of the sensor widget `strip` in the order of the readings.
     fn sensor_order(&self, strip: HWND) -> usize {
+        // The devices' own widgets after the sensors, so they stand next to the devices' one.
+        if let Some(key) = self.device_strips.get(&(strip.0 as isize)) {
+            return 10 + self.order.iter().position(|k| k == key).unwrap_or(0);
+        }
         let kind = self.sensor_kinds.get(&(strip.0 as isize));
         let order = self.sensor_list(self.bar_of(strip));
         order.iter().position(|s| Some(&s.kind) == kind).unwrap_or(order.len())
@@ -5202,11 +5251,13 @@ impl App {
             if is_child(strip) {
                 // Shown, same size, only a new place: it glides there, like the main strip.
                 let same_size = cur.right - cur.left == size.cx && cur.bottom - cur.top == size.cy;
-                if !hidden && !same && same_size && !self.popping(strip) && self.moving.is_none() && !segmented(bar) {
+                if !hidden && !same && same_size && !self.popping(strip) && !self.follows_mouse(strip) && !segmented(bar) {
                     let to = POINT { x: left, y: top };
                     let mut glides = self.mirror_glides.borrow_mut();
                     match glides.iter_mut().find(|g| g.0 == strip) {
                         Some(g) if g.2 == to => {}
+                        // While dragging the target creeps: the glide goes on, not over again.
+                        Some(g) if self.moving.is_some() => g.2 = to,
                         Some(g) => *g = (strip, cp, to, Instant::now()),
                         None => glides.push((strip, cp, to, Instant::now())),
                     }
@@ -5230,10 +5281,11 @@ impl App {
                 // Shown, same size, only a new place: it glides there (glide_step), like the main strip.
                 let same_size = cur.right - cur.left == size.cx && cur.bottom - cur.top == size.cy;
                 let mut glides = self.mirror_glides.borrow_mut();
-                if !hidden && same_size && !self.popping(strip) && self.moving.is_none() {
+                if !hidden && same_size && !self.popping(strip) && !self.follows_mouse(strip) {
                     let from = POINT { x: cur.left, y: cur.top };
                     match glides.iter_mut().find(|g| g.0 == strip) {
                         Some(g) if g.2 == sp => {}
+                        Some(g) if self.moving.is_some() => g.2 = sp,
                         Some(g) => *g = (strip, from, sp, Instant::now()),
                         None => glides.push((strip, from, sp, Instant::now())),
                     }
@@ -5585,8 +5637,11 @@ impl App {
                 return;
             }
             // A segmented taskbar: no glide, it looks at where the strip is when its windows move.
-            if visible && same_size && from != to && self.moving.is_none() && !segmented(self.taskbar) {
-                self.glide = Some((from, to, Instant::now()));
+            if visible && same_size && from != to && !self.follows_mouse(self.strip) && !segmented(self.taskbar) {
+                self.glide = Some(match self.glide {
+                    Some((start, _, at)) if self.moving.is_some() => (start, to, at),
+                    _ => (from, to, Instant::now()),
+                });
                 let _ = SetWindowPos(self.strip, Some(HWND_TOP), 0, 0, 0, 0, raise);
                 SetTimer(Some(self.main), TIMER_GLIDE, 15, None);
                 return;
@@ -7468,7 +7523,7 @@ impl App {
         }
         if a.starts_with(batteryhub::sysmon::SYS_PREFIX) {
             let bar = self.bar_of(self.menu_on);
-            if let Some(strip) = self.sensor_strips.iter().find(|m| m.0 == bar).map(|m| m.1) {
+            if let Some(strip) = self.sensor_strips.iter().find(|m| m.0 == bar && self.sensor_kinds.contains_key(&(m.1.0 as isize))).map(|m| m.1) {
                 let keys: Vec<String> = self.sensor_list(bar).into_iter().map(|s| s.key).collect();
                 let order = settings::swapped(&keys, &self.layout_of(strip).order, a, b);
                 self.change_layout(strip, true, |l| l.order = order);
@@ -8255,7 +8310,7 @@ impl App {
             return;
         }
         let strip = self.card_pinned.as_ref().map_or(self.tip_on, |p| p.1);
-        if self.is_sensor(strip) != sensor {
+        if self.sensor_kinds.contains_key(&(strip.0 as isize)) != sensor {
             return;
         }
         let hit = self.view(strip).and_then(|v| v.hits.iter().find(|h| self.strip_device(strip, h.2).is_some_and(|d| d.key == key)).copied());
@@ -8300,6 +8355,7 @@ impl App {
         self.hide_empty = batteryhub::util::reg_get_dword(SETTINGS_KEY, "HideWhenEmpty").unwrap_or(0) != 0;
         let enabled = |name| batteryhub::util::reg_get_dword(SETTINGS_KEY, name).unwrap_or(0) != 0;
         self.sensor_sources = Sources { loads: enabled("SystemStats"), cpu_temp: enabled("CpuTemperature"), gpu_temp: enabled("GpuTemperature"), net: enabled("NetworkSpeed") };
+        self.split_devices = batteryhub::util::reg_get_dword(SETTINGS_KEY, "SplitDevices").unwrap_or(0) != 0;
         self.temp_text_off = batteryhub::util::reg_get_dword(SETTINGS_KEY, "HideTemperatureText").unwrap_or(0) != 0;
         self.hot_from = batteryhub::util::reg_get_dword(SETTINGS_KEY, "HotTemperature").map_or(0, |v| v as i32);
         self.temperature_unit = settings::temperature_unit(SETTINGS_KEY);
@@ -9839,6 +9895,9 @@ unsafe fn show_menu_once(
                     icons.set(position, ID_MIRRORING as u32, false, ui::glyph::COPY);
                 }
                 let _ = AppendMenuW(position, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                let split = with_app(|a| a.split_devices).unwrap_or(false);
+                let _ = AppendMenuW(position, MF_STRING | check(split), ID_SPLIT_DEVICES, &windows::core::HSTRING::from(tr("Each device as its own widget")));
+                icons.set(position, ID_SPLIT_DEVICES as u32, false, ui::glyph::EARBUDS);
                 let _ = AppendMenuW(position, MF_STRING | check(lock_order), ID_LOCK_ORDER, &windows::core::HSTRING::from(tr("Lock device positions")));
                 if let Ok(sub) = CreatePopupMenu() {
                     ui::MenuIcons::check_or_icon(sub);
@@ -10479,6 +10538,16 @@ unsafe fn show_menu_once(
                     save_dword("LinkedWidgets", mask ^ (1 << (id - ID_LINK_FIRST)));
                 }
                 ID_UNLINK_ALL => save_dword("LinkedWidgets", 0),
+                ID_SPLIT_DEVICES => {
+                    with_app(|a| {
+                        a.split_devices = !a.split_devices;
+                        save_dword("SplitDevices", a.split_devices as u32);
+                        a.paint();
+                        a.sync_sensor_strips();
+                        a.last_place = Default::default();
+                        a.place();
+                    });
+                }
                 id if (ID_MOVE_TICKED_FIRST..ID_MOVE_TICKED_FIRST + MOVE_TICKED.len()).contains(&id) => {
                     with_app(|a| a.move_ticked(target, MOVE_TICKED[id - ID_MOVE_TICKED_FIRST].0));
                 }

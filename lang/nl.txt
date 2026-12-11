@@ -527,3 +527,4 @@ Move several at once = Meerdere tegelijk verplaatsen
 Untick all = Alles uitvinken
 Move the ticked ones to: = Aangevinkte verplaatsen naar:
 Where I click = Waar ik klik
+Each device as its own widget = Elk apparaat als eigen widget

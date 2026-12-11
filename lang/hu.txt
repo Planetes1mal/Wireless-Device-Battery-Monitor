@@ -527,3 +527,4 @@ Move several at once = Több áthelyezése egyszerre
 Untick all = Kijelölés törlése
 Move the ticked ones to: = A kijelöltek ide:
 Where I click = Ahová kattintok
+Each device as its own widget = Minden eszköz külön widgetként

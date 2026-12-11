@@ -527,3 +527,4 @@ Move several at once = Перемістити кілька відразу
 Untick all = Зняти всі позначки
 Move the ticked ones to: = Перемістити позначені:
 Where I click = Туди, куди клацну
+Each device as its own widget = Кожен пристрій окремим віджетом

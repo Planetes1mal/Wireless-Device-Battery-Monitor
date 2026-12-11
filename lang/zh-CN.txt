@@ -527,3 +527,4 @@ Move several at once = 一次移动多个
 Untick all = 全部取消勾选
 Move the ticked ones to: = 将勾选项移到：
 Where I click = 我点击的位置
+Each device as its own widget = 每个设备单独一个小组件

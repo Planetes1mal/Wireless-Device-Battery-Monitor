@@ -527,3 +527,4 @@ Move several at once = ย้ายหลายรายการพร้อม
 Untick all = เอาเครื่องหมายออกทั้งหมด
 Move the ticked ones to: = ย้ายรายการที่เลือกไปที่:
 Where I click = ตรงที่ฉันคลิก
+Each device as its own widget = แยกวิดเจ็ตสำหรับแต่ละอุปกรณ์

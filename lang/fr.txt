@@ -527,3 +527,4 @@ Move several at once = Déplacer plusieurs à la fois
 Untick all = Tout décocher
 Move the ticked ones to: = Déplacer la sélection :
 Where I click = Là où je clique
+Each device as its own widget = Chaque appareil dans son propre widget

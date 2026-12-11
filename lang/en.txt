@@ -528,3 +528,4 @@ Move several at once = Move several at once
 Untick all = Untick all
 Move the ticked ones to: = Move the ticked ones to:
 Where I click = Where I click
+Each device as its own widget = Each device as its own widget
