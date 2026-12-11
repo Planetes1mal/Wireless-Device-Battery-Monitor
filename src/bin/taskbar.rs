@@ -420,7 +420,7 @@ const ID_HELP_DISCORD: usize = 207;
 const DISCORD_URL: &str = "https://discord.gg/aVp2E7a9tb";
 /// "BatteryHub is free and will stay free": opens the page for a tip.
 const ID_HELP_FREE: usize = 208;
-const SUPPORT_URL: &str = "https://revolut.me/p2ps";
+const SUPPORT_URL: &str = "https://ferloom.lol/donate";
 const SPEED_TEST_URL: &str = "https://speed.cloudflare.com/";
 /// "Show the icon when no device is connected".
 const ID_SHOW_EMPTY: usize = 210;
