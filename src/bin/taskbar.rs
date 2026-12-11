@@ -2693,11 +2693,9 @@ impl App {
         self.place_sensors();
     }
 
-    /// Places the sensors' widgets. Twice: each keeps clear of others, which move first or last
-    /// depending on the side they are on.
+    /// Places the sensors' widgets.
     fn place_sensors(&mut self) {
-        let strips = self.sensor_strips.clone();
-        for &(bar, strip) in strips.iter().rev().chain(&strips) {
+        for (bar, strip) in self.sensor_strips.clone() {
             self.place_widget(bar, strip);
         }
     }
@@ -4037,10 +4035,41 @@ impl App {
             l.free_x = x;
             l.dock = 0;
         });
+        if self.is_sensor(strip) {
+            self.place_sensors();
+        }
+    }
+
+    /// The sensors' widgets put somewhere by hand that the dragged `strip` has pushed aside, with
+    /// where each stands now (and `strip` itself), to be kept there.
+    fn pushed_sensors(&self, strip: HWND) -> Vec<(HWND, i32)> {
+        let bar = self.bar_of(strip);
+        let Ok(tray) = (unsafe { FindWindowExW(Some(bar), None, w!("TrayNotifyWnd"), None) }) else { return Vec::new() };
+        let (mut br, mut tr) = (RECT::default(), RECT::default());
+        unsafe {
+            let _ = GetWindowRect(bar, &mut br);
+            let _ = GetWindowRect(tray, &mut tr);
+        }
+        let right = tray_start(bar, tr.left);
+        self.sensor_strips
+            .iter()
+            .filter(|m| m.0 == bar)
+            .filter_map(|&(_, h)| {
+                let lay = self.layout_of(h);
+                let v = self.view(h).filter(|v| v.size.cx > 0 && lay.side == SIDE_FREE && lay.dock == 0)?;
+                let left = self.spot_left(h, bar, br, right, v.size.cx, v.scale, &lay)?;
+                let x = (left as f32 / v.scale).round() as i32;
+                (x != lay.free_x).then_some((h, x))
+            })
+            .collect()
     }
 
     /// A click ends "Change position": the place is kept (`keep`) or the old one restored.
     fn end_move(&mut self, keep: bool) {
+        let pushed = match &self.moving {
+            Some(m) if keep && self.is_sensor(m.0) => self.pushed_sensors(m.0),
+            _ => Vec::new(),
+        };
         let Some((strip, _, before)) = self.moving.take() else { return };
         unsafe {
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
@@ -4063,6 +4092,15 @@ impl App {
             now.dock = dock_at((at.x, at.x + r.right - r.left), (from, to), (DOCK_NEAR * s) as i32);
         }
         self.change_layout(strip, true, |l| *l = if keep { now } else { before });
+        for (other, x) in pushed {
+            // Docked to the devices' widget, it needs no place of its own.
+            if self.layout_of(other).dock == 0 {
+                self.change_layout(other, true, |l| l.free_x = x);
+            }
+        }
+        if self.is_sensor(strip) {
+            self.place_sensors();
+        }
     }
 
     /// Left edge (client x of `bar`) of a widget `w` wide on the horizontal taskbar `bar` (screen
@@ -4108,28 +4146,56 @@ impl App {
         })
     }
 
-    /// Where the widget in `strip` goes on `bar` when it is `w` wide: widget_left, and the
-    /// sensors' widget clear of the devices' one (beside it, away from the end it is placed from).
+    /// Where the widget in `strip` goes on `bar` when it is `w` wide: widget_left; the sensors'
+    /// widgets also keep clear of the devices' one and of each other.
     #[allow(clippy::too_many_arguments)]
     fn spot_left(&self, strip: HWND, bar: HWND, br: RECT, right: i32, w: i32, s: f32, lay: &Layout) -> Option<i32> {
-        let left = self.widget_left(bar, br, right, w, s, lay)?;
         if !self.is_sensor(strip) {
-            return Some(left);
+            return self.widget_left(bar, br, right, w, s, lay);
         }
         let gap = (4.0 * s) as i32;
-        let mut left = left;
-        if let Some((from, _, to, _)) = self.device_widget_on(bar) {
-            let mut end = POINT { x: right, y: br.top };
-            unsafe {
-                let _ = ScreenToClient(bar, &mut end);
+        let mut end = POINT { x: right, y: br.top };
+        unsafe {
+            let _ = ScreenToClient(bar, &mut end);
+        }
+        let devices = self.device_widget_on(bar).map(|(from, _, to, _)| (from, to));
+        // All of them are placed in the same order every time, whoever asks, from their layouts
+        // and widths alone: the one being dragged, those put somewhere by hand, then the rest.
+        let moving = self.moving.as_ref().map(|m| m.0);
+        let mut row: Vec<(u8, i32, HWND, i32, Layout)> = self
+            .sensor_strips
+            .iter()
+            .filter(|m| m.0 == bar)
+            .filter_map(|&(_, h)| {
+                let lay = if h == strip { lay.clone() } else { self.layout_of(h) };
+                let w = if h == strip { w } else { self.view(h)?.size.cx };
+                let rank = if moving == Some(h) { 0 } else if lay.side == SIDE_FREE { 1 } else { 2 };
+                // Placed from the end, the later readings come first, so CPU stays leftmost.
+                let order = self.sensor_order(h) as i32;
+                (w > 0).then_some((rank, if gives_way_leftwards(&lay) { -order } else { order }, h, w, lay))
+            })
+            .collect();
+        row.sort_by_key(|r| (r.0, r.1));
+        let mut taken: Vec<(i32, i32)> = devices.into_iter().collect();
+        for (_, _, h, w, lay) in row {
+            let Some(mut left) = self.widget_left(bar, br, right, w, s, &lay) else { continue };
+            if let Some(d) = devices {
+                left = clear_of_devices(left, w, d, gap, &lay, end.x);
             }
-            left = clear_of_devices(left, w, (from, to), gap, lay, end.x);
+            let left = free_spot(left, w, &taken, gap, end.x - w);
+            if h == strip {
+                return Some(left);
+            }
+            taken.push((left, left + w));
         }
-        let leftwards = gives_way_leftwards(lay);
-        for (from, _, to, _) in self.sensor_neighbours(bar, strip, lay) {
-            left = beside(left, w, (from, to), gap, leftwards);
-        }
-        Some(left)
+        self.widget_left(bar, br, right, w, s, lay)
+    }
+
+    /// The place of the sensor widget `strip` in the order of the readings.
+    fn sensor_order(&self, strip: HWND) -> usize {
+        let kind = self.sensor_kinds.get(&(strip.0 as isize));
+        let order = self.sensor_list(self.bar_of(strip));
+        order.iter().position(|s| Some(&s.kind) == kind).unwrap_or(order.len())
     }
 
     /// Some widget has a device sliding to a new place.
@@ -4876,8 +4942,16 @@ impl App {
                 let mut top = p.y - size.cy - (2.0 * s) as i32;
                 // The sensors' widget goes above the devices' one.
                 if sensor {
-                    for (_, above, _, _) in self.device_widget_on(bar).into_iter().chain(self.sensor_neighbours(bar, strip, &self.layout_of(strip))) {
-                        top = top.min(above - size.cy - (4.0 * s) as i32);
+                    let gap = (4.0 * s) as i32;
+                    if let Some((_, above, _, _)) = self.device_widget_on(bar) {
+                        top = top.min(above - size.cy - gap);
+                    }
+                    // Stacked above it: the later readings, so CPU is the highest.
+                    let mine = self.sensor_order(strip);
+                    for &(_, other) in self.sensor_strips.iter().filter(|m| m.0 == bar) {
+                        if self.sensor_order(other) > mine && let Some(v) = self.view(other).filter(|v| v.size.cy > 0) {
+                            top -= v.size.cy + gap;
+                        }
                     }
                 }
                 let gap = self.layout_of(strip).offset;
@@ -4974,33 +5048,6 @@ impl App {
         self.widget_rect(bar, strip)
     }
 
-    /// The other sensor widgets on `bar` that `strip` (placed by `lay`) keeps clear of, nearest
-    /// first. One moved by hand stays where it was put; the rest give way to it. Between two of a
-    /// sort, the readings' order decides, so that they stand side by side in that order.
-    fn sensor_neighbours(&self, bar: HWND, strip: HWND, lay: &Layout) -> Vec<(i32, i32, i32, i32)> {
-        let order = self.sensor_list(bar);
-        let at = |h: HWND| {
-            let kind = self.sensor_kinds.get(&(h.0 as isize));
-            order.iter().position(|s| Some(&s.kind) == kind).unwrap_or(order.len())
-        };
-        let mut all: Vec<HWND> = self.sensor_strips.iter().filter(|m| m.0 == bar).map(|m| m.1).collect();
-        all.sort_by_key(|&h| at(h));
-        // Giving way leftwards, the later readings are nearer the end.
-        if gives_way_leftwards(lay) {
-            all.reverse();
-        }
-        let free = lay.side == SIDE_FREE;
-        let mine = all.iter().position(|&h| h == strip).unwrap_or(all.len());
-        all.iter()
-            .enumerate()
-            .filter(|&(i, &h)| {
-                let other = self.layout_of(h).side == SIDE_FREE;
-                h != strip && if other == free { i < mine } else { other }
-            })
-            .filter_map(|(_, &h)| self.widget_rect(bar, h))
-            .collect()
-    }
-
     /// Where the shown widget `strip` is on `bar` (left, top, right, bottom), or is gliding to.
     fn widget_rect(&self, bar: HWND, strip: HWND) -> Option<(i32, i32, i32, i32)> {
         unsafe {
@@ -5044,7 +5091,7 @@ impl App {
             if is_child(strip) {
                 // Shown, same size, only a new place: it glides there, like the main strip.
                 let same_size = cur.right - cur.left == size.cx && cur.bottom - cur.top == size.cy;
-                if !hidden && !same && same_size && !self.popping(strip) && self.moving.is_none() && !segmented(bar) {
+                if !hidden && !same && same_size && !self.popping(strip) && self.moving.as_ref().is_none_or(|m| m.0 != strip) && !segmented(bar) {
                     let to = POINT { x: left, y: top };
                     let mut glides = self.mirror_glides.borrow_mut();
                     match glides.iter_mut().find(|g| g.0 == strip) {
@@ -10994,6 +11041,17 @@ fn gives_way_leftwards(lay: &Layout) -> bool {
     matches!(lay.side, SIDE_RIGHT | SIDE_BEFORE) || (lay.side == SIDE_FREE && lay.dock == DOCK_BEFORE)
 }
 
+/// The spot nearest to `want` where a widget `w` wide stands `gap` clear of all `taken` spans and
+/// no further than `max`; `want` when there is none.
+fn free_spot(want: i32, w: i32, taken: &[(i32, i32)], gap: i32, max: i32) -> i32 {
+    let clear = |x: i32| taken.iter().all(|&(a, b)| x + w + gap <= a || x >= b + gap);
+    std::iter::once(want)
+        .chain(taken.iter().flat_map(|&(a, b)| [a - gap - w, b + gap]))
+        .filter(|&x| x >= 0 && x <= max && clear(x))
+        .min_by_key(|x| (x - want).abs())
+        .unwrap_or(want)
+}
+
 /// `left` of the sensors' widget (`w` wide, placed by `lay`) with the devices' widget at
 /// `devices`: beside it when docked there (before it when there is no room left of `end`, the
 /// notification area), else only moved when they would overlap.
@@ -12227,6 +12285,12 @@ mod tests {
         assert_eq!(dock_at((310, 400), (200, 300), 24), DOCK_AFTER);
         assert_eq!(dock_at((10, 100), (200, 300), 24), 0);
         // The devices' widget grew or shrank: the docked one stays next to it.
+        // The nearest clear spot, either side of what is there; a free one stays put.
+        assert_eq!(free_spot(10, 50, &[(200, 300)], 4, 450), 10);
+        assert_eq!(free_spot(180, 50, &[(200, 300)], 4, 450), 146);
+        assert_eq!(free_spot(280, 50, &[(200, 300)], 4, 450), 304);
+        assert_eq!(free_spot(200, 50, &[(200, 260), (140, 196)], 4, 450), 264);
+        assert_eq!(free_spot(430, 50, &[(420, 500)], 4, 450), 366);
         assert_eq!(clear_of_devices(100, 90, (150, 300), 4, &free(DOCK_BEFORE), 500), 56);
         assert_eq!(clear_of_devices(100, 90, (250, 300), 4, &free(DOCK_BEFORE), 500), 156);
         assert_eq!(clear_of_devices(100, 90, (200, 260), 4, &free(DOCK_AFTER), 500), 264);
