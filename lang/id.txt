@@ -510,3 +510,4 @@ Appearance = Tampilan
 PC sensors = Sensor komputer
 Battery reading = Pembacaan baterai
 Notifications = Notifikasi
+Show DPI on the hover card = Tampilkan DPI di kartu

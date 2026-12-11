@@ -514,3 +514,4 @@ Appearance = Aspect
 PC sensors = Senzorii PC-ului
 Battery reading = Citirea bateriei
 Notifications = Notificări
+Show DPI on the hover card = Afișează DPI pe card

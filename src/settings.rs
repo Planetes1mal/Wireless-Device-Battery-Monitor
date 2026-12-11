@@ -787,6 +787,17 @@ pub fn kept(settings_key: &str) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+/// Mice whose DPI the user does not want on their hover card.
+pub fn dpi_hidden(settings_key: &str) -> HashSet<String> {
+    inst::open(HKCU, &sub(settings_key, "HideDpi"), false)
+        .map(|k| k.values().into_iter().filter(|(_, _, d)| d != "0x00000000").map(|(n, _, _)| n).collect())
+        .unwrap_or_default()
+}
+
+pub fn set_dpi_hidden(settings_key: &str, device_key: &str, hide: bool) -> bool {
+    inst::create(HKCU, &sub(settings_key, "HideDpi")).is_some_and(|k| k.set_dword(device_key, u32::from(hide)))
+}
+
 pub fn set_kept(settings_key: &str, device_key: &str, keep: bool) -> bool {
     if keep {
         inst::create(HKCU, &sub(settings_key, "KeepShown")).is_some_and(|k| k.set_dword(device_key, 1))
@@ -1280,6 +1291,8 @@ const ITEM_CARD_BG: usize = 55;
 const ITEM_RESET_CARD_BG: usize = 56;
 const ITEM_CARD_BG_DIM: usize = 57; // + index into CARD_BG_DIMS
 const ITEM_SAVE_PROFILE_FIRST: usize = 15;
+const ITEM_DPI: usize = 63;
+const _: () = assert!(ITEM_CARD_BG_DIM + CARD_BG_DIMS.len() <= ITEM_DPI && ITEM_DPI < STRIDE);
 const _: () = assert!(ITEM_COLOR_PRESET + PRESETS.len() <= ITEM_HOVER_CARD && ITEM_BATTERY_ONLY < STRIDE && ITEM_KEEP < STRIDE);
 const _: () = assert!(ITEM_THRESHOLD + THRESHOLDS.len() <= ITEM_SAVE_PROFILE_FIRST && ITEM_SAVE_PROFILE_FIRST + DeviceProfile::ALL.len() <= ITEM_MOVE_BACK && ITEM_RESET_HISTORY < STRIDE);
 const _: () = assert!(ITEM_RESET_ICON < STRIDE);
@@ -1333,6 +1346,7 @@ pub fn decode_profile_menu_id(id: usize) -> Option<(DeviceProfile, ProfileAction
 pub enum DeviceAction {
     /// Keep it on the taskbar when it disconnects, or stop doing so.
     ToggleKeep,
+    ToggleDpi,
     /// Open the dashboard on a tab (0 overview, 1 history, 2 statistics).
     Dashboard(u8),
     SpeedTest,
@@ -1632,6 +1646,13 @@ pub fn append_device_menus(
                 let _ = AppendMenuW(sub, MF_STRING | check, id(ITEM_BATTERY_ONLY), &hs(&tr("Battery only (no history, statistics or forecast)")));
                 icons.set(sub, id(ITEM_BATTERY_ONLY) as u32, false, glyph::STATISTICS);
             }
+            // Mice whose DPI is read (it is dropped from a hidden one, so the saved choice is asked too).
+            let dpi_off = dpi_hidden(settings_key).contains(&d.key);
+            if d.dpi.is_some() || dpi_off {
+                let check = if dpi_off { MF_UNCHECKED } else { MF_CHECKED };
+                let _ = AppendMenuW(sub, MF_STRING | check, id(ITEM_DPI), &hs(&tr("Show DPI on the hover card")));
+                icons.set(sub, id(ITEM_DPI) as u32, false, glyph::TOUCH);
+            }
             // Phones only: their charging state is often unknown.
             if d.kind == DeviceKind::Phone {
                 let check = if rise_charging(settings_key, &d.key) { MF_CHECKED } else { MF_UNCHECKED };
@@ -1757,6 +1778,7 @@ pub fn decode_menu_id(id: usize) -> Option<(usize, DeviceAction)> {
         }
         ITEM_SHOW => DeviceAction::ToggleShown,
         ITEM_KEEP => DeviceAction::ToggleKeep,
+        ITEM_DPI => DeviceAction::ToggleDpi,
         ITEM_HOVER_CARD => DeviceAction::CardOpen(CardOpen::HoverCard),
         ITEM_HOVER_TIP => DeviceAction::CardOpen(CardOpen::HoverTip),
         ITEM_HOVER_OFF => DeviceAction::CardOpen(CardOpen::Nothing),

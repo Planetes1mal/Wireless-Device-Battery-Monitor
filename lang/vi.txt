@@ -510,3 +510,4 @@ Appearance = Giao diện
 PC sensors = Cảm biến máy tính
 Battery reading = Đọc pin
 Notifications = Thông báo
+Show DPI on the hover card = Hiện DPI trên thẻ

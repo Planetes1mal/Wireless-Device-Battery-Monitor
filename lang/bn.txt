@@ -510,3 +510,4 @@ Appearance = চেহারা
 PC sensors = কম্পিউটারের সেন্সর
 Battery reading = ব্যাটারি পড়া
 Notifications = বিজ্ঞপ্তি
+Show DPI on the hover card = হোভার কার্ডে DPI দেখান

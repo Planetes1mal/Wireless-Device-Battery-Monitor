@@ -510,3 +510,4 @@ Appearance = Görünüm
 PC sensors = Bilgisayar sensörleri
 Battery reading = Pil okuma
 Notifications = Bildirimler
+Show DPI on the hover card = Kartta DPI göster

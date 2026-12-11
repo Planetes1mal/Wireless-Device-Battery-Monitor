@@ -510,3 +510,4 @@ Appearance = Вигляд
 PC sensors = Датчики комп'ютера
 Battery reading = Зчитування заряду
 Notifications = Сповіщення
+Show DPI on the hover card = Показувати DPI на картці

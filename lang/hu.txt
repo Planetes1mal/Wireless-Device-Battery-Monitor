@@ -510,3 +510,4 @@ Appearance = Megjelenés
 PC sensors = Számítógép érzékelői
 Battery reading = Akkumulátor-olvasás
 Notifications = Értesítések
+Show DPI on the hover card = DPI megjelenítése a kártyán

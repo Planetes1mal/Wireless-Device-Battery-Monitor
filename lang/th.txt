@@ -510,3 +510,4 @@ Appearance = รูปลักษณ์
 PC sensors = เซ็นเซอร์ของคอมพิวเตอร์
 Battery reading = การอ่านแบตเตอรี่
 Notifications = การแจ้งเตือน
+Show DPI on the hover card = แสดง DPI บนการ์ด

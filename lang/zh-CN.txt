@@ -510,3 +510,4 @@ Appearance = 外观
 PC sensors = 电脑传感器
 Battery reading = 电量读取
 Notifications = 通知
+Show DPI on the hover card = 在卡片上显示 DPI

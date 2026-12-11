@@ -511,3 +511,4 @@ Appearance = Appearance
 PC sensors = PC sensors
 Battery reading = Battery reading
 Notifications = Notifications
+Show DPI on the hover card = Show DPI on the hover card

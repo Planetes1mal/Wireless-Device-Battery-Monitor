@@ -510,3 +510,4 @@ Appearance = 모양
 PC sensors = PC 센서
 Battery reading = 배터리 읽기
 Notifications = 알림
+Show DPI on the hover card = 카드에 DPI 표시

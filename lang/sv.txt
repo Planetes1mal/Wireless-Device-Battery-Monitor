@@ -510,3 +510,4 @@ Appearance = Utseende
 PC sensors = Datorns sensorer
 Battery reading = Batteriavläsning
 Notifications = Aviseringar
+Show DPI on the hover card = Visa DPI på kortet

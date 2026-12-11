@@ -510,3 +510,4 @@ Appearance = Vzhled
 PC sensors = Senzory počítače
 Battery reading = Čtení baterie
 Notifications = Oznámení
+Show DPI on the hover card = Zobrazovat DPI na kartě

@@ -510,3 +510,4 @@ Appearance = Uiterlijk
 PC sensors = Pc-sensoren
 Battery reading = Batterij uitlezen
 Notifications = Meldingen
+Show DPI on the hover card = DPI op de kaart tonen

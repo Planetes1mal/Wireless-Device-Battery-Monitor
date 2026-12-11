@@ -510,3 +510,4 @@ Appearance = Aparência
 PC sensors = Sensores do PC
 Battery reading = Leitura da bateria
 Notifications = Notificações
+Show DPI on the hover card = Mostrar DPI no cartão

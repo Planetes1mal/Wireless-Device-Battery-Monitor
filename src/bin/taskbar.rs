@@ -7075,6 +7075,9 @@ impl App {
             if s.asleep && s.measured_at.is_none() {
                 s.measured_at = self.devices.get(&s.key).and_then(|t| t.status.measured_at);
             }
+            if s.dpi.is_some() && settings::dpi_hidden(SETTINGS_KEY).contains(&s.key) {
+                s.dpi = None;
+            }
             let reported = std::mem::take(&mut s.name);
             s.name = self.names.get(&s.key).cloned().unwrap_or_else(|| reported.clone());
             // Ring style: a change of power state animates the bolt colour too — green -> blue at
@@ -9050,7 +9053,7 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
         return match action {
             DeviceAction::CardOpen(_) | DeviceAction::CardDismiss(_) | DeviceAction::SaveProfile(_)
             | DeviceAction::ToggleCardChart | DeviceAction::ToggleCardTime | DeviceAction::ToggleGlow
-            | DeviceAction::ToggleRedIcon | DeviceAction::ToggleRiseCharging | DeviceAction::IconColor(_)
+            | DeviceAction::ToggleRedIcon | DeviceAction::ToggleRiseCharging | DeviceAction::ToggleDpi | DeviceAction::IconColor(_)
             | DeviceAction::Threshold(_) | DeviceAction::Buds(_) | DeviceAction::ToggleShown
             | DeviceAction::ToggleSameNamePrompt | DeviceAction::ResetIcon | DeviceAction::ResetCardBackground
             | DeviceAction::CardBgDim(_) => Update,
@@ -10341,6 +10344,17 @@ fn device_action(
                         l.hidden.remove(&d.key);
                     }
                 });
+            });
+        }
+        DeviceAction::ToggleDpi => {
+            let hide = !settings::dpi_hidden(SETTINGS_KEY).contains(&d.key);
+            settings::set_dpi_hidden(SETTINGS_KEY, &d.key, hide);
+            with_app(|a| {
+                if hide && let Some(t) = a.devices.get_mut(&d.key) {
+                    t.status.dpi = None;
+                }
+                // Shown again with the next read.
+                a.start_poll();
             });
         }
         DeviceAction::ToggleKeep => {
