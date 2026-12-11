@@ -402,9 +402,28 @@ fn items(bar: HWND, bar_rect: RECT, notify: HWND, msg: u32, max_age: Duration) -
     if start {
         let notify = notify.0 as isize;
         std::thread::spawn(move || {
-            let (mut labelled, mut tray, widgets) = probe_items(key).unwrap_or_default();
-            labelled.sort();
-            tray.sort();
+            let probe = || {
+                let (mut labelled, mut tray, widgets) = probe_items(key).unwrap_or_default();
+                labelled.sort();
+                tray.sort();
+                (labelled, tray, widgets)
+            };
+            let spans = |l: &[(i32, i32, _)]| l.iter().map(|&(l, r, _)| (l, r)).collect::<Vec<_>>();
+            let (mut labelled, mut tray, mut widgets) = probe();
+            // The icons slide (and overshoot) when one comes or goes: a widget that followed an
+            // answer from the middle of that bounced. Something moved: look until it stands still.
+            let known = LEFT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)).map(|e| e.items.clone());
+            if known.is_some_and(|k| k != spans(&labelled)) {
+                for _ in 0..8 {
+                    std::thread::sleep(Duration::from_millis(150));
+                    let next = probe();
+                    let still = spans(&next.0) == spans(&labelled);
+                    (labelled, tray, widgets) = next;
+                    if still {
+                        break;
+                    }
+                }
+            }
             let blind = labelled.is_empty() && tray.is_empty();
             let changed = {
                 let mut g = LEFT.lock().unwrap_or_else(|e| e.into_inner());
