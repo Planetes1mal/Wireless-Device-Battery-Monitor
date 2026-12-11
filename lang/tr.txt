@@ -497,3 +497,7 @@ Card background... = Kart arka planı...
 Use the plain card background = Düz kart arka planını kullan
 Card colour over the picture = Resmin üzerindeki kart rengi
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = BatteryHub yeni sürümleri kendisi kursun mu?\n\nBaşlarken yeni bir sürüm bulursa GitHub'dan indirir, SHA-256 sağlama toplamını denetler ve sormadan arka planda kurar. Ayarlarınız ve otomatik başlatma korunur.\n\nBunu istediğiniz zaman widget menüsünden (Ayarlar) değiştirebilirsiniz.
+BatteryHub - Check for updates = BatteryHub - Güncellemeleri denetle
+Icon and image files = Simge ve görüntü dosyaları
+WAV audio (*.wav) = WAV sesi (*.wav)
+All files = Tüm dosyalar

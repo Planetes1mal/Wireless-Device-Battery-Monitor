@@ -497,3 +497,7 @@ Card background... = Фон карточки...
 Use the plain card background = Использовать обычный фон карточки
 Card colour over the picture = Цвет карточки поверх картинки
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = Должен ли BatteryHub сам устанавливать новые версии?\n\nПри запуске, найдя новую версию, он скачает её с GitHub, проверит контрольную сумму SHA-256 и установит в фоне, не спрашивая. Настройки и автозапуск сохранятся.\n\nЭто можно изменить в любой момент в меню виджета (Настройки).
+BatteryHub - Check for updates = BatteryHub - Проверить обновления
+Icon and image files = Файлы значков и изображений
+WAV audio (*.wav) = Аудио WAV (*.wav)
+All files = Все файлы

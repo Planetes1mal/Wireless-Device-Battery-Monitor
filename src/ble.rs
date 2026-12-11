@@ -224,9 +224,27 @@ pub(crate) fn wait<T: windows::core::RuntimeType + 'static>(op: windows_future::
 const GATT_RETRY_SECS: u64 = 15 * 60;
 const GATT_RETRY_KNOWN_SECS: u64 = 60;
 
-fn gatt_failed() -> &'static Mutex<HashMap<u64, Instant>> {
-    static M: OnceLock<Mutex<HashMap<u64, Instant>>> = OnceLock::new();
+struct GattFailure {
+    at: Instant,
+    wait_secs: u64,
+}
+
+impl GattFailure {
+    fn waiting_at(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at).as_secs() < self.wait_secs
+    }
+}
+
+fn gatt_failed() -> &'static Mutex<HashMap<u64, GattFailure>> {
+    static M: OnceLock<Mutex<HashMap<u64, GattFailure>>> = OnceLock::new();
     M.get_or_init(Default::default)
+}
+
+fn remember_gatt_failure(addr: u64, wait_secs: u64) {
+    if let Ok(mut failures) = gatt_failed().lock() {
+        let failure = GattFailure { at: Instant::now(), wait_secs };
+        insert_bounded(&mut failures, addr, failure, |f| f.at, GATT_RETRY_SECS, 64);
+    }
 }
 
 /// A phone's Battery Level characteristic, kept between reads with a GATT session that keeps the
@@ -319,7 +337,7 @@ pub fn read_gatt_battery(addr: u64) -> Option<u8> {
     let mut m = links().lock().ok()?;
     #[allow(clippy::map_entry)] // the lock is dropped before the failure is noted
     if !m.contains_key(&addr) {
-        if gatt_failed().lock().ok()?.get(&addr).is_some_and(|at| at.elapsed().as_secs() < GATT_RETRY_SECS) {
+        if gatt_failed().lock().ok()?.get(&addr).is_some_and(|failure| failure.waiting_at(Instant::now())) {
             return None;
         }
         let link = open_link(addr);
@@ -329,9 +347,7 @@ pub fn read_gatt_battery(addr: u64) -> Option<u8> {
             }
             None => {
                 drop(m);
-                if let Ok(mut f) = gatt_failed().lock() {
-                    insert_bounded(&mut f, addr, Instant::now(), |t| *t, GATT_RETRY_SECS, 64);
-                }
+                remember_gatt_failure(addr, GATT_RETRY_SECS);
                 return None;
             }
         }
@@ -353,10 +369,7 @@ pub fn read_gatt_battery(addr: u64) -> Option<u8> {
         // Linked before: dropped, opened again at the next read (after a short pause).
         m.remove(&addr);
         drop(m);
-        if let Ok(mut f) = gatt_failed().lock() {
-            let back = Instant::now() - std::time::Duration::from_secs(GATT_RETRY_SECS - GATT_RETRY_KNOWN_SECS);
-            insert_bounded(&mut f, addr, back, |t| *t, GATT_RETRY_SECS, 64);
-        }
+        remember_gatt_failure(addr, GATT_RETRY_KNOWN_SECS);
     } else if let Ok(mut f) = gatt_failed().lock() {
         f.remove(&addr);
     }
@@ -377,6 +390,17 @@ pub fn stop_watcher() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gatt_retries_after_the_requested_wait() {
+        let at = Instant::now();
+        for wait_secs in [GATT_RETRY_KNOWN_SECS, GATT_RETRY_SECS] {
+            let failure = GattFailure { at, wait_secs };
+            assert!(failure.waiting_at(at));
+            assert!(failure.waiting_at(at + std::time::Duration::from_secs(wait_secs - 1)));
+            assert!(!failure.waiting_at(at + std::time::Duration::from_secs(wait_secs)));
+        }
+    }
 
     #[test]
     fn disconnected_links_expire_only_after_a_grace_period() {

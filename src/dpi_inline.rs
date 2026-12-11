@@ -73,10 +73,10 @@ pub fn is_open() -> bool {
 #[allow(clippy::too_many_arguments)]
 pub fn open(owner: HWND, msg: u32, vid: u16, pid: u16, slot: usize, value: u16, key: String, anchor: RECT) {
     unsafe {
-        if let Some(h) = wnd() {
-            let _ = DestroyWindow(h);
+        close();
+        if wnd().is_some() {
+            return;
         }
-        ED.with(|e| *e.borrow_mut() = None);
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -186,13 +186,18 @@ impl Editor {
         }
     }
 
-    fn save(&mut self) {
-        let Ok(v) = self.text().trim().parse::<u16>() else { return self.bad() };
+    fn save(&mut self) -> bool {
+        let Ok(v) = self.text().trim().parse::<u16>() else {
+            self.bad();
+            return false;
+        };
         if !(100..=20000).contains(&v) {
-            return self.bad();
+            self.bad();
+            return false;
         }
         if crate::drivers::razer::BUSY.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            return self.bad();
+            self.bad();
+            return false;
         }
         let (vid, pid, slot, key) = (self.vid, self.pid, self.slot, self.key.clone());
         crate::window_results::spawn(self.owner, self.msg, move || {
@@ -200,24 +205,17 @@ impl Editor {
             crate::drivers::razer::BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
             (key, dpi)
         });
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
-    }
-
-    fn close(&self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
+        true
     }
 }
 
 /// Closes the editor without saving (a click elsewhere on the card).
 pub fn close() {
-    if let Some(h) = wnd() {
-        unsafe {
-            let _ = DestroyWindow(h);
-        }
+    // Keep the fonts alive through child destruction. Taking the editor first
+    // also prevents WM_ACTIVATE from closing the same window reentrantly.
+    let Some(editor) = ED.with(|slot| slot.try_borrow_mut().ok()?.take()) else { return };
+    if unsafe { DestroyWindow(editor.hwnd).is_err() && IsWindow(Some(editor.hwnd)).as_bool() } {
+        ED.with(|slot| *slot.borrow_mut() = Some(editor));
     }
 }
 
@@ -232,9 +230,11 @@ pub fn pre_translate(msg: &MSG) -> bool {
         return false;
     }
     if msg.wParam.0 == VK_RETURN.0 as usize {
-        with(|e| e.save());
+        if with(|e| e.save()).unwrap_or(false) {
+            close();
+        }
     } else {
-        with(|e| e.close());
+        close();
     }
     true
 }
@@ -277,14 +277,29 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_ACTIVATE => {
                 let kind = wp.0 & 0xFFFF;
-                with(|e| {
+                let should_close = with(|e| {
                     if kind == WA_ACTIVE || kind == WA_CLICKACTIVE {
                         e.active = true;
-                    } else if e.active {
-                        e.close();
+                        false
+                    } else {
+                        e.active
+                    }
+                })
+                .unwrap_or(false);
+                if should_close {
+                    close();
+                }
+                LRESULT(0)
+            }
+            WM_NCDESTROY => {
+                ED.with(|e| {
+                    if let Ok(mut guard) = e.try_borrow_mut()
+                        && guard.as_ref().is_some_and(|ed| ed.hwnd == hwnd)
+                    {
+                        *guard = None;
                     }
                 });
-                LRESULT(0)
+                DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_DPICHANGED => {
                 let r = &*(lp.0 as *const RECT);

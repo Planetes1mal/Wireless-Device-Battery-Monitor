@@ -498,3 +498,7 @@ Card background... = Card background...
 Use the plain card background = Use the plain card background
 Card colour over the picture = Card colour over the picture
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings).
+BatteryHub - Check for updates = BatteryHub - Check for updates
+Icon and image files = Icon and image files
+WAV audio (*.wav) = WAV audio (*.wav)
+All files = All files

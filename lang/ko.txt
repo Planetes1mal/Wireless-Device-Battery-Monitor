@@ -497,3 +497,7 @@ Card background... = 카드 배경...
 Use the plain card background = 기본 카드 배경 사용
 Card colour over the picture = 그림 위의 카드 색
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = BatteryHub가 새 버전을 스스로 설치할까요?\n\n시작할 때 새 버전을 찾으면 GitHub에서 내려받고 SHA-256 체크섬을 확인한 뒤, 묻지 않고 백그라운드에서 설치합니다. 설정과 자동 시작은 유지됩니다.\n\n위젯 메뉴(설정)에서 언제든지 바꿀 수 있습니다.
+BatteryHub - Check for updates = BatteryHub - 업데이트 확인
+Icon and image files = 아이콘 및 이미지 파일
+WAV audio (*.wav) = WAV 오디오 (*.wav)
+All files = 모든 파일

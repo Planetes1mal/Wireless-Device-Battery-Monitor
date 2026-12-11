@@ -67,7 +67,7 @@ fn celsius(value: f64, fahrenheit: bool) -> f64 {
 }
 
 fn own(b: &[u8], now: i64) -> Option<i32> {
-    if u32_at(b, 0)? != crate::cpuhelper::MAGIC || now - i64::from_le_bytes(at(b, 8)?) > STALE_SECS {
+    if u32_at(b, 0)? != crate::cpuhelper::MAGIC || now.saturating_sub(i64::from_le_bytes(at(b, 8)?)) > STALE_SECS {
         return None;
     }
     plausible(f64::from(i32::from_le_bytes(at(b, 4)?)))
@@ -99,7 +99,7 @@ const HWINFO_LABELS: [&str; 5] = ["CPU (Tctl/Tdie)", "CPU Package", "CPU Die (av
 
 fn hwinfo(b: &[u8], now: i64) -> Option<i32> {
     // "HWiS" while it measures; "DEAD" once it stopped sharing.
-    if u32_at(b, 0)? != 0x5369_5748 || now - i64::from_le_bytes(at(b, 12)?) > STALE_SECS {
+    if u32_at(b, 0)? != 0x5369_5748 || now.saturating_sub(i64::from_le_bytes(at(b, 12)?)) > STALE_SECS {
         return None;
     }
     let (offset, size, count) = (u32_at(b, 32)? as usize, u32_at(b, 36)? as usize, u32_at(b, 40)? as usize);

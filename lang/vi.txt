@@ -497,3 +497,7 @@ Card background... = Nền của thẻ...
 Use the plain card background = Dùng nền thẻ thường
 Card colour over the picture = Màu thẻ phủ lên ảnh
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = BatteryHub có nên tự cài phiên bản mới không?\n\nKhi khởi động và thấy phiên bản mới, nó tải từ GitHub, kiểm tra mã SHA-256 rồi cài ở nền mà không hỏi. Cài đặt và tự khởi động được giữ nguyên.\n\nBạn có thể đổi bất cứ lúc nào trong menu widget (Cài đặt).
+BatteryHub - Check for updates = BatteryHub - Kiểm tra cập nhật
+Icon and image files = Tệp biểu tượng và hình ảnh
+WAV audio (*.wav) = Âm thanh WAV (*.wav)
+All files = Tất cả tệp

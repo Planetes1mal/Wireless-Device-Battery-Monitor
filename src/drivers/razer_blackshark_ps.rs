@@ -181,6 +181,9 @@ impl Session {
                 return None;
             }
             let r = d.read(end.left_ms())?;
+            if r.len() < 2 {
+                continue;
+            }
             let n = r.len().min(2 + r[1] as usize);
             let r = &r[..n];
             if r.len() > 14 && r[0] == REPORT_ID && r[2] == 0x50 && r[3] == 0x49 && r[4] == 0x01 && r[12] == typ && r[13] == expect {

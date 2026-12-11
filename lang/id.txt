@@ -497,3 +497,7 @@ Card background... = Latar kartu...
 Use the plain card background = Gunakan latar kartu biasa
 Card colour over the picture = Warna kartu di atas gambar
 Should BatteryHub install new versions by itself?\n\nWhen it starts and finds a new version, it downloads it from GitHub, checks its SHA-256 checksum and installs it in the background, without asking. Your settings and autostart are kept.\n\nYou can change this any time in the widget menu (Settings). = Haruskah BatteryHub memasang versi baru sendiri?\n\nSaat mulai dan menemukan versi baru, BatteryHub mengunduhnya dari GitHub, memeriksa checksum SHA-256-nya, dan memasangnya di latar belakang tanpa bertanya. Pengaturan dan autostart Anda tetap.\n\nAnda dapat mengubahnya kapan saja di menu widget (Pengaturan).
+BatteryHub - Check for updates = BatteryHub - Periksa pembaruan
+Icon and image files = Berkas ikon dan gambar
+WAV audio (*.wav) = Audio WAV (*.wav)
+All files = Semua berkas
