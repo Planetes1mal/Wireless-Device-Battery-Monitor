@@ -15,7 +15,7 @@ in <b>under 1 MB of RAM</b> and under half a second of CPU time a minute.
 <img src="https://img.shields.io/badge/written%20in-Rust-dea584?logo=rust" alt="Written in Rust">
 <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
 <a href="https://discord.gg/aVp2E7a9tb"><img src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
-<a href="https://revolut.me/p2ps"><img src="https://img.shields.io/badge/support-Revolut-191C1F?logo=revolut&logoColor=white" alt="Support on Revolut"></a>
+<a href="https://ferloom.lol/donate"><img src="https://img.shields.io/badge/support-donate-191C1F" alt="Support BatteryHub"></a>
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@ in <b>under 1 MB of RAM</b> and under half a second of CPU time a minute.
 >
 > Why this notice is here: the team found people **selling BatteryHub for money**. The owners never sold it and never would. That is also why the program says it is free after a new installation, and in its *Help* menu.
 >
-> The only official place to get it is this GitHub page: **[download the latest release](../../releases/latest)**. A tip through [Revolut](https://revolut.me/p2ps) is always voluntary, never required.
+> The only official place to get it is this GitHub page: **[download the latest release](../../releases/latest)**. A [tip](https://ferloom.lol/donate) is always voluntary, never required.
 
 > [!IMPORTANT]
 > **This is a recode of krisgfx9/Wireless-Device-Battery-Monitor** (the C++ BatteryHub by krisgfx9), not a fork and not the original.
@@ -67,8 +67,8 @@ BatteryHub is free and stays free. It is made by one person in their spare time,
 If BatteryHub is useful to you, a small tip helps a lot: it **lets me spend more time on it, so new devices and updates come faster**, and it supports me directly. Any amount is appreciated, thank you!
 
 <p align="center">
-<a href="https://revolut.me/p2ps"><img src="https://img.shields.io/badge/Revolut-Support%20BatteryHub-191C1F?style=for-the-badge&logo=revolut&logoColor=white" alt="Support BatteryHub on Revolut" height="40"></a><br>
-<sub>Sends a tip through Revolut: <a href="https://revolut.me/p2ps">revolut.me/p2ps</a></sub>
+<a href="https://ferloom.lol/donate"><img src="https://img.shields.io/badge/Donate-Support%20BatteryHub-191C1F?style=for-the-badge" alt="Support BatteryHub" height="40"></a><br>
+<sub>Opens <a href="https://ferloom.lol/donate">ferloom.lol/donate</a></sub>
 </p>
 
 Not able to tip? Reporting a device, testing a new version or sharing BatteryHub helps just as much.
