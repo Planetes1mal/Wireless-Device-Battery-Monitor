@@ -379,10 +379,19 @@ const ID_RESET_POSITIONS: usize = 310;
 const ID_BEDTIME_NOT_GAMES: usize = 311;
 const ID_BEDTIME_NOT_VIDEOS: usize = 312;
 const ID_BEDTIME_TEST: usize = 313;
-/// "Move together": one item per widget, in the order of the bits of `LinkedWidgets`.
+/// "Move several at once": one item per widget, in the order of the bits of `LinkedWidgets`.
 const ID_LINK_FIRST: usize = 320;
 const LINK_NAMES: [&str; 5] = [n_("Devices"), n_("CPU"), n_("RAM"), n_("GPU"), n_("Network")];
 const ID_UNLINK_ALL: usize = 325;
+/// Where the ticked ones go: a side of the taskbar, or after them wherever the next click is.
+const ID_MOVE_TICKED_FIRST: usize = 326;
+const MOVE_TICKED: [(Option<u32>, &str); 5] = [
+    (Some(SIDE_RIGHT), n_("Right")),
+    (Some(SIDE_ICONS), n_("Next to the icons")),
+    (Some(SIDE_LEFT), n_("Left")),
+    (Some(SIDE_BEFORE), n_("Before the icons")),
+    (None, n_("Where I click")),
+];
 const ID_SOUND_IMPORT: usize = 221;
 const ID_SOUND_TEST: usize = 222;
 const ID_SOUND_RESET: usize = 223;
@@ -830,13 +839,11 @@ struct App {
     sensor_kinds: HashMap<isize, DeviceKind>,
     /// A single-item widget held with the left button: (strip, screen x of the press).
     pull: Option<(HWND, i32)>,
-    /// The sensor widget being dragged is over the row of the sensors' widgets: it takes a place
-    /// in that row instead of one of its own.
-    row_drag: bool,
+    /// The sensor widget being dragged is over a row of sensor widgets: that row's place, which
+    /// it takes instead of one of its own.
+    row_drag: Option<Layout>,
     /// The widgets moving along with the dragged one: (strip, logical px from it, layout before).
     moving_mates: Vec<(HWND, i32, Layout)>,
-    /// A linked widget's side or height is being copied to the others (no copying back).
-    linking: bool,
     /// Devices no shown widget has: left out of the strip's list altogether.
     pool_hidden: HashSet<String>,
     app_icon: Option<HICON>,
@@ -4008,17 +4015,6 @@ impl App {
         self.paint();
         self.place();
         self.sync_mirrors();
-        let moved = (lay.side, lay.offset, lay.offset_y) != (before.side, before.offset, before.offset_y);
-        if save && moved && lay.side != SIDE_FREE && !self.linking && self.moving.is_none() {
-            self.linking = true;
-            for mate in self.mates(strip) {
-                let (side, offset, offset_y) = (lay.side, lay.offset, lay.offset_y);
-                // Boxed: a closure of its own type here would instantiate this function endlessly.
-                let copy: Box<dyn FnOnce(&mut Layout)> = Box::new(move |l| (l.side, l.offset, l.offset_y) = (side, offset, offset_y));
-                self.change_layout(mate, true, copy);
-            }
-            self.linking = false;
-        }
     }
 
     /// Every widget back to its first place, next to the clock.
@@ -4038,9 +4034,9 @@ impl App {
         self.place_sensors();
     }
 
-    /// The widgets linked to the one in `strip` on its taskbar ("Move together"), without it.
-    fn mates(&self, strip: HWND) -> Vec<HWND> {
-        let linked = linked_widgets();
+    /// The ticked widgets on `bar` that are shown, from left to right.
+    fn ticked_widgets(&self, bar: HWND) -> Vec<HWND> {
+        let ticked = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LinkedWidgets").unwrap_or(0);
         let bit = |h: HWND| match self.sensor_kinds.get(&(h.0 as isize)) {
             Some(DeviceKind::Cpu) => 2u32,
             Some(DeviceKind::Memory) => 4,
@@ -4048,15 +4044,46 @@ impl App {
             Some(_) => 16,
             None => 1,
         };
-        if linked & bit(strip) == 0 {
-            return Vec::new();
-        }
-        let bar = self.bar_of(strip);
-        std::iter::once((self.taskbar, self.strip))
+        let mut list: Vec<(i32, HWND)> = std::iter::once((self.taskbar, self.strip))
             .chain(self.mirrors.iter().chain(&self.sensor_strips).copied())
-            .filter(|&(b, h)| b == bar && h != strip && linked & bit(h) != 0 && self.view(h).is_some_and(|v| v.size.cx > 0))
-            .map(|m| m.1)
-            .collect()
+            .filter(|&(b, h)| b == bar && ticked & bit(h) != 0 && self.view(h).is_some_and(|v| v.size.cx > 0))
+            .filter_map(|(_, h)| self.widget_rect(bar, h).map(|r| (r.0, h)))
+            .collect();
+        list.sort_by_key(|m| m.0);
+        list.into_iter().map(|m| m.1).collect()
+    }
+
+    /// The ticked widgets on the taskbar of `strip` go to `side`, or (None) follow the mouse side
+    /// by side until a click puts them down.
+    fn move_ticked(&mut self, strip: HWND, side: Option<u32>) {
+        let list = self.ticked_widgets(self.bar_of(strip));
+        let Some(side) = side else {
+            let Some(&first) = list.first() else { return };
+            let mut at = 0;
+            let mates: Vec<(HWND, i32, Layout)> = list
+                .iter()
+                .map(|&h| {
+                    let v = self.view(h);
+                    let x = (at as f32 / v.map_or(1.0, |v| v.scale)).round() as i32;
+                    at += v.map_or(0, |v| v.size.cx);
+                    (h, x, self.layout_of(h))
+                })
+                .skip(1)
+                .collect();
+            self.begin_move(first);
+            if self.moving.is_some() {
+                self.moving_mates = mates;
+                // The first step above moved one widget alone: no row for it, all of them go.
+                self.row_drag = None;
+                self.change_layout(first, false, |l| l.free_x = -1);
+                self.move_step();
+            }
+            return;
+        };
+        for h in list {
+            self.change_layout(h, true, |l| (l.side, l.dock) = (side, 0));
+        }
+        self.place_sensors();
     }
 
     /// "Change position": the widget in `strip` follows the mouse along its taskbar until a click.
@@ -4073,21 +4100,9 @@ impl App {
         }
         // Held where the mouse is on it, or by its middle (the menu was elsewhere).
         let grab = if pt.x >= rc.left && pt.x < rc.right { pt.x - rc.left } else { (rc.right - rc.left) / 2 };
-        let s = self.view(strip).map_or(1.0, |v| v.scale);
-        // The linked ones keep their distance to it.
-        self.moving_mates = self
-            .mates(strip)
-            .into_iter()
-            .map(|m| {
-                let mut r = RECT::default();
-                unsafe {
-                    let _ = GetWindowRect(m, &mut r);
-                }
-                (m, ((r.left - rc.left) as f32 / s).round() as i32, self.layout_of(m))
-            })
-            .collect();
+        self.moving_mates.clear();
         self.moving = Some((strip, grab, before));
-        self.row_drag = false;
+        self.row_drag = None;
         self.hide_tip();
         unsafe {
             windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(strip);
@@ -4108,9 +4123,14 @@ impl App {
         unsafe {
             let _ = ScreenToClient(bar, &mut p);
         }
-        let mut x = (p.x.max(0) as f32 / s).round() as i32;
-        // Linked ones left of it stop at the taskbar's end, so the group keeps its shape.
-        x = x.max(-self.moving_mates.iter().map(|m| m.1).min().unwrap_or(0));
+        // A group stays whole on the taskbar.
+        let mut br = RECT::default();
+        unsafe {
+            let _ = GetClientRect(bar, &mut br);
+        }
+        let group = self.moving_mates.iter().map(|m| m.1 + (self.view(m.0).map_or(0, |v| v.size.cx) as f32 / s).round() as i32).max();
+        let end = group.map_or(i32::MAX, |w| ((br.right as f32 / s) as i32 - w).max(0));
+        let x = ((p.x.max(0) as f32 / s).round() as i32).min(end);
         if self.layout_of(strip).side == SIDE_FREE && self.layout_of(strip).free_x == x {
             return;
         }
@@ -4149,42 +4169,45 @@ impl App {
     fn drag_sensor(&mut self, strip: HWND, bar: HWND, x: i32, s: f32) {
         let mut lay = self.layout_of(strip);
         (lay.side, lay.free_x, lay.dock) = (SIDE_FREE, x, 0);
-        self.row_drag = false;
-        let row = self.sensor_layout(bar);
-        if row.side != SIDE_FREE {
-            let w = self.view(strip).map_or(0, |v| v.size.cx);
-            let left = (x as f32 * s).round() as i32;
-            // The widgets of the row where they stand, the dragged one by the mouse.
-            let mut places: Vec<(i32, i32, HWND)> = self
-                .sensor_strips
+        self.row_drag = None;
+        let w = self.view(strip).map_or(0, |v| v.size.cx);
+        let left = (x as f32 * s).round() as i32;
+        let near = (48.0 * s) as i32;
+        // The nearest widget that keeps to a side: the row it stands in is the one to join.
+        let others: Vec<(i32, i32, HWND, Layout)> = self
+            .sensor_strips
+            .iter()
+            .filter(|m| m.0 == bar && m.1 != strip)
+            .filter_map(|&(_, h)| {
+                let lay = self.layout_of(h);
+                (lay.side != SIDE_FREE).then(|| self.widget_rect(bar, h))?.map(|r| (r.0, r.2, h, lay))
+            })
+            .collect();
+        let row = others
+            .iter()
+            .filter(|o| left < o.1 + near && left + w > o.0 - near)
+            .min_by_key(|o| (o.0 + o.1 - 2 * left - w).abs())
+            .map(|o| o.3.clone());
+        if let Some(mut row) = row {
+            // The row's widgets where they stand, the dragged one by the mouse.
+            let mut places: Vec<(i32, i32, HWND)> = others.iter().filter(|o| o.3.side == row.side).map(|o| (o.0, o.1, o.2)).collect();
+            places.push((left, left + w, strip));
+            places.sort_by_key(|&(a, z, _)| a + z);
+            let list = self.sensor_list(bar);
+            let mut order: Vec<String> = places
                 .iter()
-                .filter(|m| m.0 == bar)
-                .filter_map(|&(_, h)| {
-                    if h == strip {
-                        return Some((left, left + w, h));
-                    }
-                    (self.layout_of(h).side != SIDE_FREE).then(|| self.widget_rect(bar, h))?.map(|r| (r.0, r.2, h))
+                .flat_map(|p| {
+                    let kind = self.sensor_kinds.get(&(p.2.0 as isize));
+                    list.iter().filter(move |d| Some(&d.kind) == kind).map(|d| d.key.clone())
                 })
                 .collect();
-            let near = (48.0 * s) as i32;
-            self.row_drag = places.iter().any(|&(a, z, h)| h != strip && left < z + near && left + w > a - near);
-            if self.row_drag {
-                places.sort_by_key(|&(a, z, _)| a + z);
-                let list = self.sensor_list(bar);
-                let mut order: Vec<String> = places
-                    .iter()
-                    .flat_map(|p| {
-                        let kind = self.sensor_kinds.get(&(p.2.0 as isize));
-                        list.iter().filter(move |d| Some(&d.kind) == kind).map(|d| d.key.clone())
-                    })
-                    .collect();
-                order.extend(list.iter().filter(|d| !order.contains(&d.key)).map(|d| d.key.clone()).collect::<Vec<_>>());
-                if list.iter().map(|d| &d.key).ne(order.iter()) {
-                    settings::set_order(&self.sensor_key(bar), &order);
-                    self.sensor_lays.borrow_mut().clear();
-                }
-                lay.order = order;
+            order.extend(list.iter().filter(|d| !order.contains(&d.key)).map(|d| d.key.clone()).collect::<Vec<_>>());
+            if list.iter().map(|d| &d.key).ne(order.iter()) {
+                settings::set_order(&self.sensor_key(bar), &order);
+                self.sensor_lays.borrow_mut().clear();
             }
+            (row.order, lay.order) = (order.clone(), order);
+            self.row_drag = Some(row);
         }
         let key = self.sensor_strip_key(strip);
         self.sensor_lays.borrow_mut().insert(key, lay);
@@ -4227,8 +4250,8 @@ impl App {
         }
         let mut now = self.layout_of(strip);
         let bar = self.bar_of(strip);
-        if std::mem::take(&mut self.row_drag) && keep {
-            now = Layout { order: now.order, ..self.sensor_layout(bar) };
+        if let Some(row) = std::mem::take(&mut self.row_drag).filter(|_| keep) {
+            now = row;
         } else if keep
             && self.is_sensor(strip)
             && let Some((from, _, to, _)) = self.device_widget_on(bar)
@@ -4316,20 +4339,20 @@ impl App {
             let _ = ScreenToClient(bar, &mut end);
         }
         let devices = self.device_widget_on(bar).map(|(from, _, to, _)| (from, to));
-        let in_row = self.moving.as_ref().map(|m| m.0).filter(|_| self.row_drag);
+        let in_row = self.moving.as_ref().map(|m| m.0).filter(|_| self.row_drag.is_some());
         if in_row == Some(strip) {
             return self.widget_left(bar, br, right, w, s, lay);
         }
         // All of them are placed in the same order every time, whoever asks, from their layouts
         // and widths alone: the one being dragged, those put somewhere by hand, then the rest.
-        let moving = self.moving.as_ref().map(|m| m.0).filter(|_| !self.row_drag);
+        let moving = self.moving.as_ref().map(|m| m.0).filter(|_| self.row_drag.is_none());
         let mut row: Vec<(u8, i32, HWND, i32, Layout)> = self
             .sensor_strips
             .iter()
             .filter(|m| m.0 == bar)
             .filter_map(|&(_, h)| {
                 // In the row the dragged one is counted where it will land.
-                let lay = if h == strip { lay.clone() } else if in_row == Some(h) { self.sensor_layout(bar) } else { self.layout_of(h) };
+                let lay = if h == strip { lay.clone() } else if in_row == Some(h) { self.row_drag.clone().unwrap_or_default() } else { self.layout_of(h) };
                 let w = if h == strip { w } else { self.view(h)?.size.cx };
                 let rank = if moving == Some(h) || self.moving_mates.iter().any(|m| m.0 == h) { 0 } else if lay.side == SIDE_FREE { 1 } else { 2 };
                 // Placed from the end, the later readings come first, so CPU stays leftmost.
@@ -8718,12 +8741,6 @@ fn refresh_on_change() -> bool {
     }
 }
 
-/// The widgets that move together, one bit each as in LINK_NAMES; none until two are chosen.
-fn linked_widgets() -> u32 {
-    let mask = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LinkedWidgets").unwrap_or(0);
-    if mask.count_ones() < 2 { 0 } else { mask }
-}
-
 /// The evening charging reminder (off by default).
 fn bedtime_on() -> bool {
     batteryhub::util::reg_get_dword(SETTINGS_KEY, "BedtimeReminder").unwrap_or(0) != 0
@@ -9911,9 +9928,16 @@ unsafe fn show_menu_once(
                     }
                     let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
                     let grey = if mask == 0 { MF_GRAYED } else { MF_ENABLED };
-                    let _ = AppendMenuW(sub, MF_STRING | grey, ID_UNLINK_ALL, &windows::core::HSTRING::from(tr("Unlink all")));
+                    let _ = AppendMenuW(sub, MF_STRING | grey, ID_UNLINK_ALL, &windows::core::HSTRING::from(tr("Untick all")));
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, &windows::core::HSTRING::from(tr("Move the ticked ones to:")));
+                    for (n, (side, label)) in MOVE_TICKED.iter().enumerate() {
+                        // As in "Position": only on a horizontal taskbar, "before" with centred icons.
+                        let ok = mask != 0 && !vertical_bar && (*side != Some(SIDE_BEFORE) || taskbar_centred());
+                        let _ = AppendMenuW(sub, MF_STRING | if ok { MF_ENABLED } else { MF_GRAYED }, ID_MOVE_TICKED_FIRST + n, &windows::core::HSTRING::from(tr(label)));
+                    }
                     let n = GetMenuItemCount(Some(position));
-                    let _ = AppendMenuW(position, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Move together")));
+                    let _ = AppendMenuW(position, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Move several at once")));
                     icons.set(position, n as u32, true, ui::glyph::SYNC);
                 }
                 icons.set(position, ID_LOCK_ORDER as u32, false, ui::glyph::LOCK);
@@ -10535,6 +10559,9 @@ unsafe fn show_menu_once(
                     save_dword("LinkedWidgets", mask ^ (1 << (id - ID_LINK_FIRST)));
                 }
                 ID_UNLINK_ALL => save_dword("LinkedWidgets", 0),
+                id if (ID_MOVE_TICKED_FIRST..ID_MOVE_TICKED_FIRST + MOVE_TICKED.len()).contains(&id) => {
+                    with_app(|a| a.move_ticked(target, MOVE_TICKED[id - ID_MOVE_TICKED_FIRST].0));
+                }
                 ID_RESET_POSITIONS => {
                     with_app(|a| a.reset_positions());
                 }
