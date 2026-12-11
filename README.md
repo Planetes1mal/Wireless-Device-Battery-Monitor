@@ -39,7 +39,7 @@ in <b>under 1 MB of RAM</b> and under half a second of CPU time a minute.
 > **This is a recode of krisgfx9/Wireless-Device-Battery-Monitor** (the C++ BatteryHub by krisgfx9), not a fork and not the original.
 > It rewrites the original in Rust. The idea, the look of the taskbar strip and the device protocols all come from the original project, and the credit for them goes to its authors.
 >
-> **The original is currently unavailable on GitHub.** On 22 November 2026 the krisgfx9 account was suspended by GitHub, which took the original repository offline with it. According to the original author, no reason was given; they have appealed, so the original may come back. Until then, the original author shares downloads through the [original C++ BatteryHub's Discord](https://discord.gg/NcjNt4yE3q).
+> **The original is back on GitHub:** [krisgfx9/Wireless-Device-Battery-Monitor](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor). The krisgfx9 account, suspended on 22 November 2026, has been restored. The original author also has the [original C++ BatteryHub's Discord](https://discord.gg/NcjNt4yE3q).
 >
 > This recode is still **not the original**, but it **is supported and will stay supported**: it keeps being developed and updated, with new devices added from [device requests](../../issues).
 
