@@ -18,6 +18,9 @@ pub const MIN_RISE: u8 = 5;
 pub const MIN_CHARGE_SECS: u64 = 5 * 60;
 /// Averages need this much measured time in total.
 pub const MIN_TOTAL_SECS: u64 = 3600;
+/// A discharge session counts half as much once it ended this long before the newest reading, a
+/// quarter after twice as long, and so on: the figures follow how the device is used now.
+pub const HALF_LIFE_SECS: u64 = 7 * 24 * 3600;
 
 /// One stretch on battery or on power, between two readings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -155,7 +158,14 @@ pub fn compute(pts: &[Point], current: Option<(i32, bool)>) -> Stats {
     // with that rise, so such steps cancel out instead of only the drops being added up.
     let (drop, secs) = st.discharges.iter().filter(|s| counts_discharge(s)).fold((0i64, 0u64), |(d, t), s| (d + s.from as i64 - s.to as i64, t + s.secs()));
     if secs >= MIN_TOTAL_SECS && drop >= MIN_DROP as i64 {
-        let rate = drop as f64 / (secs as f64 / 3600.0);
+        // The thresholds above count everything measured; the rate itself prefers what is recent.
+        let newest = pts.last().map_or(0, |p| p.t);
+        let (wdrop, whours) = st.discharges.iter().filter(|s| counts_discharge(s)).fold((0f64, 0f64), |(d, h), s| {
+            let w = 0.5f64.powf(newest.saturating_sub(s.end) as f64 / HALF_LIFE_SECS as f64);
+            (d + w * (s.from as f64 - s.to as f64), h + w * s.secs() as f64 / 3600.0)
+        });
+        // Only rises in the recent sessions (a reading creeping back up): the plain average then.
+        let rate = if wdrop > 0.0 { wdrop / whours } else { drop as f64 / (secs as f64 / 3600.0) };
         st.discharge_rate = Some(rate);
         st.battery_life_h = Some(100.0 / rate);
         if let Some((level, false)) = current
@@ -181,15 +191,17 @@ pub fn compute(pts: &[Point], current: Option<(i32, bool)>) -> Stats {
     st
 }
 
-/// An early estimate needs this much measured time (on battery, or charging) and a change of 1 %.
-pub const EARLY_MIN_SECS: u64 = 10 * 60;
+/// An early estimate needs this much measured time (on battery, or charging) and this change: a
+/// single 1 % step over a few minutes gave wild figures.
+pub const EARLY_MIN_SECS: u64 = 30 * 60;
+pub const EARLY_MIN_CHANGE: u8 = 2;
 
 /// The rate behind the time left and the card's forecast, in % per hour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Estimate {
     pub rate: f64,
     /// Not the average above (too little data for it yet), but every measured stretch so far:
-    /// available from the first 1 % on, and more exact the longer the device is measured.
+    /// available from the first 2 % and half an hour on, and more exact the longer the device is measured.
     pub early: bool,
     /// Measured time it is based on, in seconds.
     pub secs: u64,
@@ -203,7 +215,7 @@ impl Stats {
             return Some(Estimate { rate, early: false, secs });
         }
         let (drop, secs) = self.discharges.iter().fold((0i64, 0u64), |(d, t), s| (d + s.from as i64 - s.to as i64, t + s.secs()));
-        (drop >= 1 && secs >= EARLY_MIN_SECS).then(|| Estimate { rate: drop as f64 / (secs as f64 / 3600.0), early: true, secs })
+        (drop >= i64::from(EARLY_MIN_CHANGE) && secs >= EARLY_MIN_SECS).then(|| Estimate { rate: drop as f64 / (secs as f64 / 3600.0), early: true, secs })
     }
 
     /// The charge rate to estimate with: the average when there is one, else an early one.
@@ -213,7 +225,7 @@ impl Stats {
             return Some(Estimate { rate, early: false, secs });
         }
         let (rise, secs) = self.charges.iter().fold((0u64, 0u64), |(r, t), s| (r + s.to.saturating_sub(s.from) as u64, t + s.secs()));
-        (rise >= 1 && secs >= EARLY_MIN_SECS).then(|| Estimate { rate: rise as f64 / (secs as f64 / 3600.0), early: true, secs })
+        (rise >= u64::from(EARLY_MIN_CHANGE) && secs >= EARLY_MIN_SECS).then(|| Estimate { rate: rise as f64 / (secs as f64 / 3600.0), early: true, secs })
     }
 
     /// Hours until empty (on battery) or until full (charging) from `level`, and the estimate used.
@@ -276,6 +288,15 @@ mod tests {
 
     fn p(t_min: u64, level: u8, flags: u8) -> Point {
         Point { t: t_min * 60, level, flags }
+    }
+
+    #[test]
+    fn recent_use_weighs_more_than_old_use() {
+        // 10 %/h four weeks ago, 2 %/h now: both over two hours.
+        let day = 24 * 60;
+        let pts = [p(0, 90, START), p(120, 70, 0), p(28 * day, 60, START), p(28 * day + 120, 56, 0)];
+        let rate = compute(&pts, Some((56, false))).discharge_rate.unwrap();
+        assert!((2.0..3.0).contains(&rate), "{rate}"); // the plain average is 6
     }
 
     #[test]
@@ -354,7 +375,7 @@ mod tests {
             p(425, 74, 0),
         ];
         let st = compute(&pts, Some((74, false)));
-        assert!((st.discharge_rate.unwrap() - 5.0 / (365.0 / 60.0)).abs() < 1e-9);
+        assert!((st.discharge_rate.unwrap() - 5.0 / (365.0 / 60.0)).abs() < 0.05);
         assert!(st.remaining_h.is_some());
         // Below 5 % in total there is still no figure.
         assert_eq!(compute(&pts[..8], Some((75, false))).discharge_rate, None);
@@ -416,23 +437,24 @@ mod tests {
     }
 
     #[test]
-    fn early_estimate_from_the_first_percent() {
-        // 20 minutes, 80 -> 79: too little for the average, enough for an early 3 %/h.
-        let pts = [p(0, 80, START), p(5, 80, 0), p(20, 79, 0)];
-        let st = compute(&pts, Some((79, false)));
+    fn early_estimate_from_two_percent_and_half_an_hour() {
+        // 40 minutes, 80 -> 78: too little for the average, enough for an early 3 %/h.
+        let pts = [p(0, 80, START), p(20, 79, 0), p(40, 78, 0)];
+        let st = compute(&pts, Some((78, false)));
         assert_eq!(st.discharge_rate, None);
         let e = st.discharge_estimate().unwrap();
-        assert!(e.early && (e.rate - 3.0).abs() < 1e-9 && e.secs == 20 * 60);
-        let (h, _) = st.time_left(79, false).unwrap();
-        assert!((h - 79.0 / 3.0).abs() < 1e-9);
-        // Under 10 minutes, or no drop yet: nothing to estimate with.
+        assert!(e.early && (e.rate - 3.0).abs() < 1e-9 && e.secs == 40 * 60);
+        let (h, _) = st.time_left(78, false).unwrap();
+        assert!((h - 78.0 / 3.0).abs() < 1e-9);
+        // A single step, too short a stretch or no drop: nothing to estimate with.
         assert_eq!(compute(&pts[..2], None).discharge_estimate(), None);
+        assert_eq!(compute(&[p(0, 80, START), p(20, 78, 0)], None).discharge_estimate(), None);
         assert_eq!(compute(&[p(0, 80, START), p(60, 80, 0)], None).discharge_estimate(), None);
         // With enough data the average is used, not an early one.
         let long = [p(0, 100, START), p(60, 95, 0), p(120, 90, 0)];
         assert!(!compute(&long, None).discharge_estimate().unwrap().early);
-        // Charging: 40 -> 50 in 20 minutes, 30 %/h, 1 h 40 min to full from 50.
-        let chg = [p(0, 40, START | CHARGING), p(20, 50, CHARGING)];
+        // Charging: 40 -> 55 in half an hour, 30 %/h.
+        let chg = [p(0, 40, START | CHARGING), p(30, 55, CHARGING)];
         let (h, e) = compute(&chg, Some((50, true))).time_left(50, true).unwrap();
         assert!((e.rate - 30.0).abs() < 1e-9 && (h - 50.0 / 30.0).abs() < 1e-9);
         assert_eq!(compute(&chg, None).time_left(100, true), None);
