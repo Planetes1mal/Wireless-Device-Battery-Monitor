@@ -9,6 +9,7 @@ pub mod ajazz_aj139;
 pub mod ajazz_aj179;
 pub mod akko;
 pub mod areson;
+pub mod havit_houyi;
 pub mod armorx;
 pub mod bigbigwon;
 pub mod astro;
