@@ -70,6 +70,55 @@ fn poll_cetra(ctx: &mut PollContext) {
     };
     ctx.add(s, VID, CETRA);
 }
+/// ROG Delta S Wireless: the same 12 07 query in unnumbered reports (no CC), level in byte 5 of the
+/// report, as documented by github.com/mstfemre/riasdelta (MIT). Not tried on hardware here.
+const DELTA_S: u16 = 0x1A31;
+
+/// Level from a reply, report ID 0 in `r[0]`. FF AA and 0 % mean the headset is off.
+pub fn delta_s_level(r: &[u8]) -> Option<Option<i32>> {
+    if r.len() < 7 {
+        return None;
+    }
+    if r[1] == 0xFF && r[2] == 0xAA {
+        return Some(None);
+    }
+    (r[1] == 0x12 && r[2] == 0x07).then(|| (1..=100).contains(&r[6]).then(|| i32::from(r[6])))
+}
+
+fn poll_delta_s(ctx: &mut PollContext) {
+    if ctx.is_claimed(VID, DELTA_S) {
+        return;
+    }
+    let colls = ctx.find(VID, DELTA_S, |c| c.page() == 0xFF00 && c.in_len() == 65 && c.out_len() == 65);
+    let Some(percent) = colls.iter().find_map(|c| {
+        let d = HidDev::open(c)?;
+        d.flush();
+        if !d.write(&[0x00, 0x12, 0x07]) {
+            return None;
+        }
+        let end = Deadline::in_ms(WAIT_MS);
+        while !end.passed() {
+            if let Some(level) = d.read(end.left_ms()).and_then(|r| delta_s_level(&r)) {
+                return level;
+            }
+        }
+        None
+    }) else {
+        return;
+    };
+    let s = DeviceStatus {
+        key: "rog:delta-s".into(),
+        name: "ROG Delta S Wireless".into(),
+        kind: DeviceKind::Headset,
+        via: "2.4 GHz dongle".into(),
+        hw: Some((VID, DELTA_S)),
+        grace_sec: 1800,
+        percent,
+        ..Default::default()
+    };
+    ctx.add(s, VID, DELTA_S);
+}
+
 const REPORT: u8 = 0xCC;
 const CMD_STATUS: u8 = 0x07;
 const CMD_CHARGING: u8 = 0x08;
@@ -142,6 +191,7 @@ fn read(c: &HidColl) -> Option<Reading> {
 }
 
 pub fn poll(ctx: &mut PollContext) {
+    poll_delta_s(ctx);
     poll_cetra(ctx);
     for (pid, key, name, cable) in MODELS {
         if ctx.is_claimed(VID, pid) {
@@ -180,6 +230,13 @@ pub fn poll(ctx: &mut PollContext) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn delta_s_reply() {
+        assert_eq!(super::delta_s_level(&[0, 0x12, 0x07, 0, 0, 0, 73]), Some(Some(73)));
+        assert_eq!(super::delta_s_level(&[0, 0xFF, 0xAA, 0, 0, 0, 0]), Some(None));
+        assert_eq!(super::delta_s_level(&[0, 0x12, 0x08, 0, 0, 0, 73]), None);
+    }
+
     use super::*;
 
     fn frame(head: &[u8]) -> Vec<u8> {
