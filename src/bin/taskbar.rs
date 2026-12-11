@@ -10123,9 +10123,8 @@ unsafe fn show_menu_once(
             }
             run_command(cmd, &entries.borrow());
             if between {
+                // Glides keep running while the next menu is open: its loop delivers the timer.
                 with_app(|a| {
-                    // A glide would stop half way when the menu opens again.
-                    a.y_glide = None;
                     a.sync_sensor_strips();
                     a.place();
                 });
