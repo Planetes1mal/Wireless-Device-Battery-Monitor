@@ -834,6 +834,8 @@ struct App {
     full_w: HashMap<isize, i32>,
     /// (strip's screen x, tries) to have a segmented taskbar take the strip in (#850).
     segment_tries: (i32, u32),
+    /// The notification area's left edge and when it was last there (`hold_tray_edge`).
+    tray_edge: Option<(i32, Instant)>,
     /// Keys of the devices with "Keep on the taskbar when disconnected".
     kept: HashSet<String>,
     /// Hours to keep the last known battery level of a sleeping/disconnected device (0 = driver default).
@@ -5156,6 +5158,11 @@ impl App {
             } else {
                 None
             };
+            // Windows 10's taskbar: following every reflow made the strip and the task buttons
+            // push each other back and forth while a tray icon blinks (#1223).
+            if !self.strip_popup {
+                tr.left = hold_tray_edge(&mut self.tray_edge, tr.left, Instant::now());
+            }
             let right = tray_start(self.taskbar, tr.left);
             let Some(left) = dock.or_else(|| self.widget_left(self.taskbar, bar, right, self.mv.size.cx, self.scale(), &lay)) else {
                 self.forget_room(self.taskbar);
@@ -8307,6 +8314,21 @@ fn auto_update() -> bool {
 /// With the automatic check: install a new version in the background without asking (default off).
 fn silent_install() -> bool {
     batteryhub::util::reg_get_dword(SETTINGS_KEY, "SilentUpdates").unwrap_or(0) != 0
+}
+
+/// How long the notification area must stay narrower before the strip moves back to the right.
+const TRAY_EDGE_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The notification area's left edge to place by: a wider area (`left` further left) counts at once,
+/// a narrower one only after it lasted, so a blinking icon leaves the strip where it is.
+fn hold_tray_edge(held: &mut Option<(i32, Instant)>, left: i32, now: Instant) -> i32 {
+    match *held {
+        Some((x, seen)) if left > x && now.duration_since(seen) < TRAY_EDGE_HOLD => x,
+        _ => {
+            *held = Some((left, now));
+            left
+        }
+    }
 }
 
 fn autostart_name() -> &'static str {
@@ -11744,6 +11766,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_blinking_tray_icon_does_not_move_the_strip() {
+        let (mut held, start) = (None, Instant::now());
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        assert_eq!(hold_tray_edge(&mut held, 1568, at(0)), 1568);
+        // Blinking: wider, narrower, wider.
+        assert_eq!(hold_tray_edge(&mut held, 1544, at(500)), 1544);
+        assert_eq!(hold_tray_edge(&mut held, 1568, at(1000)), 1544);
+        assert_eq!(hold_tray_edge(&mut held, 1544, at(1500)), 1544);
+        // Stayed narrower: followed.
+        assert_eq!(hold_tray_edge(&mut held, 1568, at(4600)), 1568);
+    }
+
     #[test]
     fn a_history_change_waits_for_the_original_file_and_a_successful_save() {
         use batteryhub::history::{History, HistoryWriter, gap_limit, now_secs};
