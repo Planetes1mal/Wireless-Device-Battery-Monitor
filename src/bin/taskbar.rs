@@ -4182,7 +4182,9 @@ impl App {
             if let Some(d) = devices {
                 left = clear_of_devices(left, w, d, gap, &lay, end.x);
             }
-            let left = free_spot(left, w, &taken, gap, end.x - w);
+            // One put by hand (or dragged) goes to the nearest spot; the rest away from their side.
+            let way = (lay.side != SIDE_FREE).then(|| gives_way_leftwards(&lay));
+            let left = free_spot(left, w, &taken, gap, end.x - w, way);
             if h == strip {
                 return Some(left);
             }
@@ -11042,12 +11044,13 @@ fn gives_way_leftwards(lay: &Layout) -> bool {
 }
 
 /// The spot nearest to `want` where a widget `w` wide stands `gap` clear of all `taken` spans and
-/// no further than `max`; `want` when there is none.
-fn free_spot(want: i32, w: i32, taken: &[(i32, i32)], gap: i32, max: i32) -> i32 {
+/// no further than `max`; `want` when there is none. With `leftwards`, only that way from `want`:
+/// a widget beside the taskbar icons must not give way onto them.
+fn free_spot(want: i32, w: i32, taken: &[(i32, i32)], gap: i32, max: i32, leftwards: Option<bool>) -> i32 {
     let clear = |x: i32| taken.iter().all(|&(a, b)| x + w + gap <= a || x >= b + gap);
     std::iter::once(want)
         .chain(taken.iter().flat_map(|&(a, b)| [a - gap - w, b + gap]))
-        .filter(|&x| x >= 0 && x <= max && clear(x))
+        .filter(|&x| x >= 0 && x <= max && clear(x) && leftwards.is_none_or(|l| if l { x <= want } else { x >= want }))
         .min_by_key(|x| (x - want).abs())
         .unwrap_or(want)
 }
@@ -12286,11 +12289,14 @@ mod tests {
         assert_eq!(dock_at((10, 100), (200, 300), 24), 0);
         // The devices' widget grew or shrank: the docked one stays next to it.
         // The nearest clear spot, either side of what is there; a free one stays put.
-        assert_eq!(free_spot(10, 50, &[(200, 300)], 4, 450), 10);
-        assert_eq!(free_spot(180, 50, &[(200, 300)], 4, 450), 146);
-        assert_eq!(free_spot(280, 50, &[(200, 300)], 4, 450), 304);
-        assert_eq!(free_spot(200, 50, &[(200, 260), (140, 196)], 4, 450), 264);
-        assert_eq!(free_spot(430, 50, &[(420, 500)], 4, 450), 366);
+        assert_eq!(free_spot(10, 50, &[(200, 300)], 4, 450, None), 10);
+        assert_eq!(free_spot(180, 50, &[(200, 300)], 4, 450, None), 146);
+        assert_eq!(free_spot(280, 50, &[(200, 300)], 4, 450, None), 304);
+        assert_eq!(free_spot(200, 50, &[(200, 260), (140, 196)], 4, 450, None), 264);
+        assert_eq!(free_spot(430, 50, &[(420, 500)], 4, 450, None), 366);
+        // Next to the icons all want one spot: they line up to the right, even a narrow one.
+        assert_eq!(free_spot(200, 40, &[(200, 260)], 4, 450, Some(false)), 264);
+        assert_eq!(free_spot(200, 40, &[(200, 260)], 4, 450, Some(true)), 156);
         assert_eq!(clear_of_devices(100, 90, (150, 300), 4, &free(DOCK_BEFORE), 500), 56);
         assert_eq!(clear_of_devices(100, 90, (250, 300), 4, &free(DOCK_BEFORE), 500), 156);
         assert_eq!(clear_of_devices(100, 90, (200, 260), 4, &free(DOCK_AFTER), 500), 264);
