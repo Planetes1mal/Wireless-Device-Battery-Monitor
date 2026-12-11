@@ -9076,7 +9076,7 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
             || (ID_HOT_FIRST..ID_HOT_FIRST + HOT_CHOICES.len()).contains(&id)
             || (ID_IDLE_PADS_FIRST..ID_IDLE_PADS_FIRST + batteryhub::idle_pads::CHOICES.len()).contains(&id) => Update,
         ID_MIRRORING | ID_PS_BLUETOOTH | ID_SYSTEM_STATS | ID_GPU_TEMPERATURE | ID_NETWORK_SPEED
-        | ID_POSITION_LEFT | ID_POSITION_RIGHT | ID_SIDE_LEFT | ID_SIDE_RIGHT | ID_SIDE_ICONS | ID_SIDE_BEFORE
+        | ID_POSITION_LEFT | ID_POSITION_RIGHT
         | ID_HEIGHT_UP | ID_HEIGHT_DOWN | ID_LANG_AUTO => Restore,
         id if (ID_HEIGHT_FIRST..ID_HEIGHT_FIRST + HEIGHT_OFFSETS.len()).contains(&id)
             || (ID_POSITION_FIRST..ID_POSITION_FIRST + POSITION_OFFSETS.len()).contains(&id)
@@ -10115,7 +10115,22 @@ unsafe fn show_menu_once(
                     a.after_menu();
                 });
             }
+            // The widgets do not move under an open menu (see `place`). Between this menu and the
+            // reopened one there is none, so a step or a new sensor widget shows at once.
+            let between = bookmark.is_some() && settings::decode_menu_id(cmd).is_none() && settings::decode_profile_menu_id(cmd).is_none();
+            if between {
+                MENU_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             run_command(cmd, &entries.borrow());
+            if between {
+                with_app(|a| {
+                    // A glide would stop half way when the menu opens again.
+                    a.y_glide = None;
+                    a.sync_sensor_strips();
+                    a.place();
+                });
+                MENU_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             return bookmark;
         }
         None
