@@ -520,3 +520,7 @@ Charge {name} before bed = Před spaním nabijte {name}
 {percent}% left. = Zbývá {percent}%.
 Not while playing = Ne při hraní
 Not while watching a video = Ne při sledování videa
+Devices = Zařízení
+Move together = Přesouvat společně
+Unlink all = Rozpojit vše
+Icons = Ikony

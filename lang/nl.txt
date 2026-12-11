@@ -520,3 +520,7 @@ Charge {name} before bed = Laad {name} op voor het slapen
 {percent}% left. = Nog {percent}%.
 Not while playing = Niet tijdens het spelen
 Not while watching a video = Niet tijdens een video
+Devices = Apparaten
+Move together = Samen verplaatsen
+Unlink all = Alles ontkoppelen
+Icons = Pictogrammen

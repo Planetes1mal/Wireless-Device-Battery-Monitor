@@ -520,3 +520,7 @@ Charge {name} before bed = 寝る前に {name} を充電してください
 {percent}% left. = 残り {percent}% です。
 Not while playing = ゲーム中は通知しない
 Not while watching a video = 動画の視聴中は通知しない
+Devices = デバイス
+Move together = まとめて移動
+Unlink all = すべて解除
+Icons = アイコン

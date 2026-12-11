@@ -520,3 +520,7 @@ Charge {name} before bed = Yatmadan önce {name} cihazını şarj edin
 {percent}% left. = %{percent} kaldı.
 Not while playing = Oyun oynarken değil
 Not while watching a video = Video izlerken değil
+Devices = Cihazlar
+Move together = Birlikte taşı
+Unlink all = Tümünü ayır
+Icons = Simgeler

@@ -520,3 +520,7 @@ Charge {name} before bed = 睡前请给 {name} 充电
 {percent}% left. = 剩余 {percent}%。
 Not while playing = 玩游戏时不提醒
 Not while watching a video = 看视频时不提醒
+Devices = 设备
+Move together = 一起移动
+Unlink all = 全部解除
+Icons = 图标

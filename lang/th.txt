@@ -520,3 +520,7 @@ Charge {name} before bed = ชาร์จ {name} ก่อนนอน
 {percent}% left. = เหลือ {percent}%
 Not while playing = ไม่เตือนขณะเล่นเกม
 Not while watching a video = ไม่เตือนขณะดูวิดีโอ
+Devices = อุปกรณ์
+Move together = ย้ายพร้อมกัน
+Unlink all = ยกเลิกการเชื่อมทั้งหมด
+Icons = ไอคอน

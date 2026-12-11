@@ -524,3 +524,7 @@ Charge {name} before bed = Încarcă {name} înainte de culcare
 {percent}% left. = Au rămas {percent}%.
 Not while playing = Nu în timpul jocului
 Not while watching a video = Nu în timpul unui video
+Devices = Dispozitive
+Move together = Mută împreună
+Unlink all = Deconectează tot
+Icons = Pictograme

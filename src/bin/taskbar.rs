@@ -378,6 +378,10 @@ const BEDTIME_FROM: [u32; 8] = [16, 17, 18, 19, 20, 21, 22, 23];
 const ID_RESET_POSITIONS: usize = 310;
 const ID_BEDTIME_NOT_GAMES: usize = 311;
 const ID_BEDTIME_NOT_VIDEOS: usize = 312;
+/// "Move together": one item per widget, in the order of the bits of `LinkedWidgets`.
+const ID_LINK_FIRST: usize = 320;
+const LINK_NAMES: [&str; 5] = [n_("Devices"), n_("CPU"), n_("RAM"), n_("GPU"), n_("Network")];
+const ID_UNLINK_ALL: usize = 325;
 const ID_SOUND_IMPORT: usize = 221;
 const ID_SOUND_TEST: usize = 222;
 const ID_SOUND_RESET: usize = 223;
@@ -828,6 +832,10 @@ struct App {
     /// The sensor widget being dragged is over the row of the sensors' widgets: it takes a place
     /// in that row instead of one of its own.
     row_drag: bool,
+    /// The widgets moving along with the dragged one: (strip, logical px from it, layout before).
+    moving_mates: Vec<(HWND, i32, Layout)>,
+    /// A linked widget's side or height is being copied to the others (no copying back).
+    linking: bool,
     /// Devices no shown widget has: left out of the strip's list altogether.
     pool_hidden: HashSet<String>,
     app_icon: Option<HICON>,
@@ -3999,6 +4007,17 @@ impl App {
         self.paint();
         self.place();
         self.sync_mirrors();
+        let moved = (lay.side, lay.offset, lay.offset_y) != (before.side, before.offset, before.offset_y);
+        if save && moved && lay.side != SIDE_FREE && !self.linking && self.moving.is_none() {
+            self.linking = true;
+            for mate in self.mates(strip) {
+                let (side, offset, offset_y) = (lay.side, lay.offset, lay.offset_y);
+                // Boxed: a closure of its own type here would instantiate this function endlessly.
+                let copy: Box<dyn FnOnce(&mut Layout)> = Box::new(move |l| (l.side, l.offset, l.offset_y) = (side, offset, offset_y));
+                self.change_layout(mate, true, copy);
+            }
+            self.linking = false;
+        }
     }
 
     /// Every widget back to its first place, next to the clock.
@@ -4018,6 +4037,27 @@ impl App {
         self.place_sensors();
     }
 
+    /// The widgets linked to the one in `strip` on its taskbar ("Move together"), without it.
+    fn mates(&self, strip: HWND) -> Vec<HWND> {
+        let linked = linked_widgets();
+        let bit = |h: HWND| match self.sensor_kinds.get(&(h.0 as isize)) {
+            Some(DeviceKind::Cpu) => 2u32,
+            Some(DeviceKind::Memory) => 4,
+            Some(DeviceKind::Gpu) => 8,
+            Some(_) => 16,
+            None => 1,
+        };
+        if linked & bit(strip) == 0 {
+            return Vec::new();
+        }
+        let bar = self.bar_of(strip);
+        std::iter::once((self.taskbar, self.strip))
+            .chain(self.mirrors.iter().chain(&self.sensor_strips).copied())
+            .filter(|&(b, h)| b == bar && h != strip && linked & bit(h) != 0 && self.view(h).is_some_and(|v| v.size.cx > 0))
+            .map(|m| m.1)
+            .collect()
+    }
+
     /// "Change position": the widget in `strip` follows the mouse along its taskbar until a click.
     fn begin_move(&mut self, strip: HWND) {
         let strip = if self.view(strip).is_some() { strip } else { self.strip };
@@ -4032,6 +4072,19 @@ impl App {
         }
         // Held where the mouse is on it, or by its middle (the menu was elsewhere).
         let grab = if pt.x >= rc.left && pt.x < rc.right { pt.x - rc.left } else { (rc.right - rc.left) / 2 };
+        let s = self.view(strip).map_or(1.0, |v| v.scale);
+        // The linked ones keep their distance to it.
+        self.moving_mates = self
+            .mates(strip)
+            .into_iter()
+            .map(|m| {
+                let mut r = RECT::default();
+                unsafe {
+                    let _ = GetWindowRect(m, &mut r);
+                }
+                (m, ((r.left - rc.left) as f32 / s).round() as i32, self.layout_of(m))
+            })
+            .collect();
         self.moving = Some((strip, grab, before));
         self.row_drag = false;
         self.hide_tip();
@@ -4054,8 +4107,29 @@ impl App {
         unsafe {
             let _ = ScreenToClient(bar, &mut p);
         }
-        let x = (p.x.max(0) as f32 / s).round() as i32;
+        let mut x = (p.x.max(0) as f32 / s).round() as i32;
+        // Linked ones left of it stop at the taskbar's end, so the group keeps its shape.
+        x = x.max(-self.moving_mates.iter().map(|m| m.1).min().unwrap_or(0));
         if self.layout_of(strip).side == SIDE_FREE && self.layout_of(strip).free_x == x {
+            return;
+        }
+        if !self.moving_mates.is_empty() {
+            let mut all: Vec<(HWND, i32)> = self.moving_mates.iter().map(|m| (m.0, x + m.1)).collect();
+            all.push((strip, x));
+            // The devices' widget first: the sensors' ones keep clear of where it is.
+            all.sort_by_key(|m| self.is_sensor(m.0));
+            for (h, x) in all {
+                let free = |l: &mut Layout| (l.side, l.free_x, l.dock) = (SIDE_FREE, x, 0);
+                if self.is_sensor(h) {
+                    let mut lay = self.layout_of(h);
+                    free(&mut lay);
+                    let key = self.sensor_strip_key(h);
+                    self.sensor_lays.borrow_mut().insert(key, lay);
+                } else {
+                    self.change_layout(h, false, free);
+                }
+            }
+            self.place_sensors();
             return;
         }
         if self.is_sensor(strip) {
@@ -4170,6 +4244,10 @@ impl App {
             now.dock = dock_at((at.x, at.x + r.right - r.left), (from, to), (DOCK_NEAR * s) as i32);
         }
         self.change_layout(strip, true, |l| *l = if keep { now } else { before });
+        for (mate, _, before) in std::mem::take(&mut self.moving_mates) {
+            let now = if keep { self.layout_of(mate) } else { before };
+            self.change_layout(mate, true, |l| *l = now);
+        }
         for (other, x) in pushed {
             // Docked to the devices' widget, it needs no place of its own.
             if self.layout_of(other).dock == 0 {
@@ -4252,7 +4330,7 @@ impl App {
                 // In the row the dragged one is counted where it will land.
                 let lay = if h == strip { lay.clone() } else if in_row == Some(h) { self.sensor_layout(bar) } else { self.layout_of(h) };
                 let w = if h == strip { w } else { self.view(h)?.size.cx };
-                let rank = if moving == Some(h) { 0 } else if lay.side == SIDE_FREE { 1 } else { 2 };
+                let rank = if moving == Some(h) || self.moving_mates.iter().any(|m| m.0 == h) { 0 } else if lay.side == SIDE_FREE { 1 } else { 2 };
                 // Placed from the end, the later readings come first, so CPU stays leftmost.
                 let order = self.sensor_order(h) as i32;
                 (w > 0).then_some((rank, if gives_way_leftwards(&lay) { -order } else { order }, h, w, lay))
@@ -8622,6 +8700,12 @@ fn refresh_on_change() -> bool {
     }
 }
 
+/// The widgets that move together, one bit each as in LINK_NAMES; none until two are chosen.
+fn linked_widgets() -> u32 {
+    let mask = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LinkedWidgets").unwrap_or(0);
+    if mask.count_ones() < 2 { 0 } else { mask }
+}
+
 /// The evening charging reminder (off by default).
 fn bedtime_on() -> bool {
     batteryhub::util::reg_get_dword(SETTINGS_KEY, "BedtimeReminder").unwrap_or(0) != 0
@@ -9461,13 +9545,14 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
         ID_BACKGROUND | ID_COMPACT | ID_SHOW_EMPTY | ID_LOCK_ORDER | ID_CHARGE_ANIM
         | ID_RING | ID_CONNECTION_ICONS | ID_LEVEL_COLORS | ID_GREY_CARD | ID_SHOW_BAR | ID_SHOW_PERCENT
         | ID_CAPTIONS | ID_TEXT_BOLD | ID_AUTOSTART | ID_ON_CHANGE | ID_PAUSE_IN_GAMES | ID_MOUSE_DPI
-        | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_BEDTIME | ID_BEDTIME_NOT_GAMES | ID_BEDTIME_NOT_VIDEOS | ID_SOUND_RESET | ID_TEMPERATURE_CELSIUS | ID_TEMPERATURE_FAHRENHEIT | ID_TEMPERATURE_TEXT => Update,
+        | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_BEDTIME | ID_BEDTIME_NOT_GAMES | ID_BEDTIME_NOT_VIDEOS | ID_UNLINK_ALL | ID_SOUND_RESET | ID_TEMPERATURE_CELSIUS | ID_TEMPERATURE_FAHRENHEIT | ID_TEMPERATURE_TEXT => Update,
         id if (ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len()).contains(&id)
             || (ID_INTERVAL_BASE..ID_INTERVAL_BASE + INTERVALS.len()).contains(&id)
             || (ID_KEEP_LEVEL_BASE..ID_KEEP_LEVEL_BASE + KEEP_LEVEL_HOURS.len()).contains(&id)
             || (ID_HOT_FIRST..ID_HOT_FIRST + HOT_CHOICES.len()).contains(&id)
             || (ID_IDLE_PADS_FIRST..ID_IDLE_PADS_FIRST + batteryhub::idle_pads::CHOICES.len()).contains(&id)
             || (ID_BEDTIME_BELOW_FIRST..ID_BEDTIME_BELOW_FIRST + BEDTIME_BELOW.len()).contains(&id)
+            || (ID_LINK_FIRST..ID_LINK_FIRST + LINK_NAMES.len()).contains(&id)
             || (ID_BEDTIME_FROM_FIRST..ID_BEDTIME_FROM_FIRST + BEDTIME_FROM.len()).contains(&id) => Update,
         ID_MIRRORING | ID_PS_BLUETOOTH | ID_SYSTEM_STATS | ID_GPU_TEMPERATURE | ID_NETWORK_SPEED
         | ID_POSITION_LEFT | ID_POSITION_RIGHT
@@ -9633,27 +9718,34 @@ unsafe fn show_menu_once(
                 );
                 icons.set(appearance, ID_GREY_CARD as u32, false, ui::glyph::PICTURE);
                 let _ = AppendMenuW(appearance, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-                let _ = AppendMenuW(appearance, MF_STRING | check(connection_icons), ID_CONNECTION_ICONS, &windows::core::HSTRING::from(tr("Show connection icons")));
-                icons.set(appearance, ID_CONNECTION_ICONS as u32, false, ui::glyph::WIFI);
-                let captions = with_app(|a| !a.captions_off).unwrap_or(true);
-                let _ = AppendMenuW(appearance, MF_STRING | check(captions), ID_CAPTIONS, &windows::core::HSTRING::from(tr("Captions for devices of the same kind")));
                 let _ = AppendMenuW(appearance, MF_STRING | check(batteryhub::drivers::razer::dpi_shown()), ID_MOUSE_DPI, &windows::core::HSTRING::from(tr("Mouse DPI on the hover card (Razer, Logitech)")));
                 icons.set(appearance, ID_MOUSE_DPI as u32, false, ui::glyph::TOUCH);
-                let _ = AppendMenuW(appearance, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-                let _ = AppendMenuW(
-                    appearance,
-                    MF_STRING | check(!hide_empty),
-                    ID_SHOW_EMPTY,
-                    &windows::core::HSTRING::from(tr("Show the icon when no device is connected")),
-                );
-                icons.set(appearance, ID_SHOW_EMPTY as u32, false, ui::glyph::NO_BATTERY);
-                let _ = AppendMenuW(
-                    appearance,
-                    MF_STRING | check(icons_mode),
-                    ID_ICONS_MODE,
-                    &windows::core::HSTRING::from(tr("Show as notification-area icons (Windows arranges them)")),
-                );
-                icons.set(appearance, ID_ICONS_MODE as u32, false, ui::glyph::TRAY);
+                // What is shown about the icons, and the icon itself.
+                if let Ok(sub) = CreatePopupMenu() {
+                    ui::MenuIcons::check_or_icon(sub);
+                    let _ = AppendMenuW(sub, MF_STRING | check(connection_icons), ID_CONNECTION_ICONS, &windows::core::HSTRING::from(tr("Show connection icons")));
+                    icons.set(sub, ID_CONNECTION_ICONS as u32, false, ui::glyph::WIFI);
+                    let captions = with_app(|a| !a.captions_off).unwrap_or(true);
+                    let _ = AppendMenuW(sub, MF_STRING | check(captions), ID_CAPTIONS, &windows::core::HSTRING::from(tr("Captions for devices of the same kind")));
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    let _ = AppendMenuW(
+                        sub,
+                        MF_STRING | check(!hide_empty),
+                        ID_SHOW_EMPTY,
+                        &windows::core::HSTRING::from(tr("Show the icon when no device is connected")),
+                    );
+                    icons.set(sub, ID_SHOW_EMPTY as u32, false, ui::glyph::NO_BATTERY);
+                    let _ = AppendMenuW(
+                        sub,
+                        MF_STRING | check(icons_mode),
+                        ID_ICONS_MODE,
+                        &windows::core::HSTRING::from(tr("Show as notification-area icons (Windows arranges them)")),
+                    );
+                    icons.set(sub, ID_ICONS_MODE as u32, false, ui::glyph::TRAY);
+                    let n = GetMenuItemCount(Some(appearance));
+                    let _ = AppendMenuW(appearance, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Icons")));
+                    icons.set(appearance, n as u32, true, ui::glyph::TRAY);
+                }
                 let n = GetMenuItemCount(Some(menu));
                 let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, appearance.0 as usize, &windows::core::HSTRING::from(tr("Appearance")));
                 icons.set(menu, n as u32, true, ui::glyph::VIEW);
@@ -9791,7 +9883,21 @@ unsafe fn show_menu_once(
                     let _ = AppendMenuW(position, MF_STRING | check(mirroring), ID_MIRRORING, &windows::core::HSTRING::from(tr("Mirror other widgets")));
                     icons.set(position, ID_MIRRORING as u32, false, ui::glyph::COPY);
                 }
+                let _ = AppendMenuW(position, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
                 let _ = AppendMenuW(position, MF_STRING | check(lock_order), ID_LOCK_ORDER, &windows::core::HSTRING::from(tr("Lock device positions")));
+                if let Ok(sub) = CreatePopupMenu() {
+                    ui::MenuIcons::check_or_icon(sub);
+                    let mask = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LinkedWidgets").unwrap_or(0);
+                    for (n, name) in LINK_NAMES.iter().enumerate() {
+                        let _ = AppendMenuW(sub, MF_STRING | check(mask & (1 << n) != 0), ID_LINK_FIRST + n, &windows::core::HSTRING::from(tr(name)));
+                    }
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    let grey = if mask == 0 { MF_GRAYED } else { MF_ENABLED };
+                    let _ = AppendMenuW(sub, MF_STRING | grey, ID_UNLINK_ALL, &windows::core::HSTRING::from(tr("Unlink all")));
+                    let n = GetMenuItemCount(Some(position));
+                    let _ = AppendMenuW(position, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Move together")));
+                    icons.set(position, n as u32, true, ui::glyph::SYNC);
+                }
                 icons.set(position, ID_LOCK_ORDER as u32, false, ui::glyph::LOCK);
                 let _ = AppendMenuW(position, MF_STRING, ID_RESET_POSITIONS, &windows::core::HSTRING::from(tr("Reset widget positions")));
                 icons.set(position, ID_RESET_POSITIONS as u32, false, ui::glyph::RESET);
@@ -10394,6 +10500,11 @@ unsafe fn show_menu_once(
                 }
                 ID_BEDTIME_NOT_GAMES => save_dword("BedtimeNotInGames", !bedtime_quiet("BedtimeNotInGames") as u32),
                 ID_BEDTIME_NOT_VIDEOS => save_dword("BedtimeNotInVideos", !bedtime_quiet("BedtimeNotInVideos") as u32),
+                id if (ID_LINK_FIRST..ID_LINK_FIRST + LINK_NAMES.len()).contains(&id) => {
+                    let mask = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LinkedWidgets").unwrap_or(0);
+                    save_dword("LinkedWidgets", mask ^ (1 << (id - ID_LINK_FIRST)));
+                }
+                ID_UNLINK_ALL => save_dword("LinkedWidgets", 0),
                 ID_RESET_POSITIONS => {
                     with_app(|a| a.reset_positions());
                 }

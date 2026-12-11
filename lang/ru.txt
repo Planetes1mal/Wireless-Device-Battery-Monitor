@@ -520,3 +520,7 @@ Charge {name} before bed = Зарядите {name} перед сном
 {percent}% left. = Осталось {percent}%.
 Not while playing = Не во время игры
 Not while watching a video = Не во время просмотра видео
+Devices = Устройства
+Move together = Перемещать вместе
+Unlink all = Разъединить все
+Icons = Значки

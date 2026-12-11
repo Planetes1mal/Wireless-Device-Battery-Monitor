@@ -521,3 +521,7 @@ Charge {name} before bed = Charge {name} before bed
 {percent}% left. = {percent}% left.
 Not while playing = Not while playing
 Not while watching a video = Not while watching a video
+Devices = Devices
+Move together = Move together
+Unlink all = Unlink all
+Icons = Icons

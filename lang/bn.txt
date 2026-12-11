@@ -520,3 +520,7 @@ Charge {name} before bed = ঘুমানোর আগে {name} চার্�
 {percent}% left. = {percent}% বাকি।
 Not while playing = খেলার সময় নয়
 Not while watching a video = ভিডিও দেখার সময় নয়
+Devices = ডিভাইস
+Move together = একসাথে সরান
+Unlink all = সব বিচ্ছিন্ন করুন
+Icons = আইকন

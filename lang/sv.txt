@@ -520,3 +520,7 @@ Charge {name} before bed = Ladda {name} före läggdags
 {percent}% left. = {percent}% kvar.
 Not while playing = Inte när jag spelar
 Not while watching a video = Inte när jag tittar på video
+Devices = Enheter
+Move together = Flytta tillsammans
+Unlink all = Koppla isär alla
+Icons = Ikoner

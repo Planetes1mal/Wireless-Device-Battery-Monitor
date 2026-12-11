@@ -520,3 +520,7 @@ Charge {name} before bed = Hãy sạc {name} trước khi ngủ
 {percent}% left. = Còn {percent}%.
 Not while playing = Không nhắc khi đang chơi game
 Not while watching a video = Không nhắc khi đang xem video
+Devices = Thiết bị
+Move together = Di chuyển cùng nhau
+Unlink all = Bỏ liên kết tất cả
+Icons = Biểu tượng

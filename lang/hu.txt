@@ -520,3 +520,7 @@ Charge {name} before bed = Lefekvés előtt töltsd fel: {name}
 {percent}% left. = {percent}% maradt.
 Not while playing = Játék közben ne
 Not while watching a video = Videó nézése közben ne
+Devices = Eszközök
+Move together = Együtt mozgatás
+Unlink all = Összes szétválasztása
+Icons = Ikonok

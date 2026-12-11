@@ -520,3 +520,7 @@ Charge {name} before bed = Carregue {name} antes de dormir
 {percent}% left. = Resta {percent}%.
 Not while playing = Não durante jogos
 Not while watching a video = Não durante vídeos
+Devices = Dispositivos
+Move together = Mover juntos
+Unlink all = Desvincular tudo
+Icons = Ícones

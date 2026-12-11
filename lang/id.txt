@@ -520,3 +520,7 @@ Charge {name} before bed = Isi daya {name} sebelum tidur
 {percent}% left. = Tersisa {percent}%.
 Not while playing = Jangan saat bermain
 Not while watching a video = Jangan saat menonton video
+Devices = Perangkat
+Move together = Pindahkan bersama
+Unlink all = Lepas semua tautan
+Icons = Ikon
