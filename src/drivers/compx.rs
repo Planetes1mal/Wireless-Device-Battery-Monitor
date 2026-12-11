@@ -50,7 +50,12 @@ const fn p(vid: u16, pid: u16, name: &'static str, group: &'static str, cable: b
     Product { vid, pid, name, group, cable }
 }
 
-const PRODUCTS: [Product; 101] = [
+const PRODUCTS: [Product; 103] = [
+    // Dark Project Novus, as listed by Joule (github.com/DillanCidral/Joule); not tried on hardware here.
+    p(0x3554, 0xFB0A, "Dark Project Novus", "darkproject-novus", false),
+    // A receiver MCHOSE's web hub lists for its first A5 mice, also used by other brands (a Kysona
+    // Jupiter Ultra request); the same CompX collections; not tried on hardware here.
+    p(0x3554, 0xF553, "Wireless mouse", "f553", false),
     p(0x3554, 0xF5BC, "Dark Project ME5 Pro", "darkproject-me5", false),
     // Redragon M916 family (K1NG), also Machenike's L7 Air 4K: receiver and cable, the same 08 04
     // read tested on an M916-ULT by MouseBatteryIndicator

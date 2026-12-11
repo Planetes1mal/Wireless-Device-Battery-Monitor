@@ -96,6 +96,7 @@ pub mod incott;
 pub mod jabra;
 pub mod jbl_flip7;
 pub mod jbl_hidv1;
+pub mod jbl_hidv3;
 pub mod jbl_quantum800;
 pub mod keychron;
 pub mod keychron_nape;

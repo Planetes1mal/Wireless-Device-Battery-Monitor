@@ -179,8 +179,13 @@ const CELERIS: (u16, u16) = (0x3738, 0x00BB);
 /// Other receivers on the same read, each with the request byte its software sends: AJAZZ AK992 and
 /// the Redragon M999's Evision receiver, as the original C++ BatteryHub reads them (GPL-3.0,
 /// src/drivers/ajazz_ak992.cpp and redragon_evision.cpp). Not confirmed here.
-const OTHERS: [(u16, u16, &str, DeviceKind, u8); 2] =
-    [(0x320F, 0x50C3, "AJAZZ AK992", DeviceKind::Keyboard, 0x00), (0x320F, 0x226F, "Redragon wireless mouse", DeviceKind::Mouse, 0x02)];
+/// The ATK Z87 dongle takes the VGN form (1A 06): measured by BrimDeck and verified on hardware by
+/// github.com/wachi35676/open-battery.
+const OTHERS: [(u16, u16, &str, DeviceKind, u8); 3] = [
+    (0x320F, 0x50C3, "AJAZZ AK992", DeviceKind::Keyboard, 0x00),
+    (0x320F, 0x226F, "Redragon wireless mouse", DeviceKind::Mouse, 0x02),
+    (0x373B, 0x1012, "ATK Z87", DeviceKind::Keyboard, 0x06),
+];
 
 fn poll_others(ctx: &mut PollContext) {
     poll_g3m(ctx);

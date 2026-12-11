@@ -25,7 +25,9 @@ const VID: u16 = 0x25A7;
 /// hardware, so a device that does not answer simply stays out of the list.
 /// FA59 (Ardor Gaming Prime) and FA3F (Ironcat One Pro) report the same two collections; not confirmed
 /// on hardware either.
-const PIDS: [u16; 6] = [0xFA07, 0xFA08, 0xFA4A, 0xFA59, 0xFA3F, XTRFY];
+/// FA0F is the AQIRYS Polaris receiver: its level answer is documented by OpenMouse-Project/mouse-protocol
+/// (docs/aqirys-polaris.md).
+const PIDS: [u16; 7] = [0xFA07, 0xFA08, 0xFA4A, 0xFA59, 0xFA3F, 0xFA0F, XTRFY];
 /// Xtrfy M4 RGB Wireless: the same request, but its reply may carry a plain percentage (the original
 /// C++ BatteryHub, src/drivers/areson.cpp).
 const XTRFY: u16 = 0xFA99;
