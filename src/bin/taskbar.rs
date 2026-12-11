@@ -812,6 +812,8 @@ struct App {
     sensor_lays: RefCell<HashMap<String, Layout>>,
     /// Which sensor each of `sensor_strips` shows.
     sensor_kinds: HashMap<isize, DeviceKind>,
+    /// A single-item widget held with the left button: (strip, screen x of the press).
+    pull: Option<(HWND, i32)>,
     /// Devices no shown widget has: left out of the strip's list altogether.
     pool_hidden: HashSet<String>,
     app_icon: Option<HICON>,
@@ -7463,10 +7465,21 @@ impl App {
     /// Left button down on a strip: the device under the mouse can be dragged to another place.
     fn start_drag(&mut self, strip: HWND, x: i32, y: i32) {
         self.drag_moved = false;
+        self.pull = None;
         if self.lock_order {
             return;
         }
         let Some(v) = self.view(strip) else { return };
+        // One thing on the widget has no other place on it: dragging it moves the widget.
+        if v.hits.len() == 1 && !v.vertical {
+            let mut pt = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut pt);
+                windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(strip);
+            }
+            self.pull = Some((strip, pt.x));
+            return;
+        }
         let x = if v.vertical { y } else { x };
         let Some(i) = v.hits.iter().find(|h| x >= h.0 && x < h.1).map(|h| h.2) else { return };
         let Some(key) = self.strip_device(strip, i).map(|d| d.key) else { return };
@@ -7482,6 +7495,20 @@ impl App {
     }
 
     /// While dragging: the device moves to the place under the mouse.
+    /// A single-item widget pressed and moved far enough: it follows the mouse until let go.
+    fn pull_step(&mut self) {
+        let Some((strip, from)) = self.pull else { return };
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        if (pt.x - from).abs() >= unsafe { GetSystemMetrics(SM_CXDRAG) } {
+            self.drag_moved = true;
+            // `pull` stays: letting go ends this move (the menu's ends with a click).
+            self.begin_move(strip);
+        }
+    }
+
     fn drag_to(&mut self, x: i32) {
         let Some(key) = self.drag.clone() else { return };
         if x == self.drag_at {
@@ -11404,6 +11431,8 @@ extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
                 with_app(|a| {
                     if a.moving.is_some() {
                         a.move_step();
+                    } else if a.pull.is_some() {
+                        a.pull_step();
                     } else {
                         a.hover(hwnd, (lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
                     }
@@ -11454,6 +11483,13 @@ extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
                 let (x, y) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
                 with_app(|a| {
                     let moved = a.drag_moved;
+                    if a.pull.take().is_some() {
+                        if a.moving.is_some() {
+                            a.end_move(true);
+                        } else {
+                            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                        }
+                    }
                     a.end_drag();
                     if !moved {
                         a.click_device(hwnd, x, y);
@@ -11464,6 +11500,7 @@ extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
             WM_CAPTURECHANGED => {
                 with_app(|a| {
                     a.drag = None;
+                    a.pull = None;
                     a.drag_moved = true;
                     a.end_move(true);
                 });
