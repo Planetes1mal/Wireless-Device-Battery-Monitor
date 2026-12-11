@@ -1,6 +1,6 @@
 //! Havit Houyi mice (M4 Pro X and the same family) on the "2.4G Wireless Receiver" 32C2:0027.
 //!
-//! Local driver, not in upstream. Protocol read from Houyi's own software (its dongle driver, command
+//! Protocol read from Houyi's own software (its dongle driver, command
 //! GetDeviceInfo) and checked on an M4 Pro X: the vendor collection FF0F:0001 takes a 16-byte output
 //! report and answers on a 32-byte input report that repeats the first two bytes:
 //!
