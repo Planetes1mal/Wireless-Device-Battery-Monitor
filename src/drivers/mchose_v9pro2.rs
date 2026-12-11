@@ -1,4 +1,5 @@
-//! MCHOSE V9 Pro 2 headset on its 2.4 GHz dongle (VID 3837, PID 6011).
+//! MCHOSE V9 Pro 2 and R9 headsets on their 2.4 GHz dongles (VID 3837, PID 6011 and 6013; the R9's
+//! read is the same one, captured from M HUB by its reporter, issue #1214).
 //!
 //! Protocol as documented by TaskbarVitals (GPL-3.0, github.com/symNistaken/TaskbarVitals,
 //! src/drivers/mchose_headset.cpp: taken from MCHOSE's M HUB bundle, buildMCFrame /
@@ -16,7 +17,8 @@ use crate::device::{DeviceKind, DeviceStatus, PollContext};
 use crate::hid::{HidColl, HidDev};
 
 const VID: u16 = 0x3837;
-const PID: u16 = 0x6011;
+/// (pid, key, name)
+const HEADSETS: [(u16, &str, &str); 2] = [(0x6011, "mchose:v9pro2", "MCHOSE V9 Pro 2"), (0x6013, "mchose:r9", "MCHOSE R9")];
 const REPORT: u8 = 0x55;
 const START: u8 = 0xAA;
 const VERSION: u8 = 0x01;
@@ -67,25 +69,27 @@ fn read(c: &HidColl) -> Option<Reading> {
 }
 
 pub fn poll(ctx: &mut PollContext) {
-    if ctx.is_claimed(VID, PID) {
-        return;
+    for (pid, key, name) in HEADSETS {
+        if ctx.is_claimed(VID, pid) {
+            continue;
+        }
+        let colls = ctx.find(VID, pid, |c| c.page() == 0xFF07 && c.usage() == 0x0222 && c.out_len() >= 64 && c.in_len() >= 64);
+        let Some(reading) = colls.iter().find_map(read) else { continue };
+        let base = DeviceStatus {
+            key: key.into(),
+            name: name.into(),
+            kind: DeviceKind::Headset,
+            via: "2.4 GHz receiver".into(),
+            hw: Some((VID, pid)),
+            grace_sec: 1800,
+            ..Default::default()
+        };
+        let s = match reading {
+            Reading::Level(level, charging) => DeviceStatus { percent: level, charging, ..base },
+            Reading::Off => DeviceStatus { asleep: true, ..base },
+        };
+        ctx.add(s, VID, pid);
     }
-    let colls = ctx.find(VID, PID, |c| c.page() == 0xFF07 && c.usage() == 0x0222 && c.out_len() >= 64 && c.in_len() >= 64);
-    let Some(reading) = colls.iter().find_map(read) else { return };
-    let base = DeviceStatus {
-        key: "mchose:v9pro2".into(),
-        name: "MCHOSE V9 Pro 2".into(),
-        kind: DeviceKind::Headset,
-        via: "2.4 GHz receiver".into(),
-        hw: Some((VID, PID)),
-        grace_sec: 1800,
-        ..Default::default()
-    };
-    let s = match reading {
-        Reading::Level(level, charging) => DeviceStatus { percent: level, charging, ..base },
-        Reading::Off => DeviceStatus { asleep: true, ..base },
-    };
-    ctx.add(s, VID, PID);
 }
 
 #[cfg(test)]
@@ -114,5 +118,9 @@ mod tests {
         assert_eq!(parse(&bad), None);
         assert_eq!(parse(&frame(0, 0x01, 0x0C, &[1, 80, 0])), None);
         assert_eq!(parse(&REQUEST), None);
+        // The R9's reply as captured (#1214): 30 %, with its XOR checksum.
+        let mut r9 = vec![0x55, 0xAA, 0x01, 0x01, 0x03, 0x00, 0x01, 0x0B, 0x01, 0x1E, 0x17];
+        r9.resize(64, 0);
+        assert_eq!(parse(&r9), Some(Reading::Level(30, false)));
     }
 }

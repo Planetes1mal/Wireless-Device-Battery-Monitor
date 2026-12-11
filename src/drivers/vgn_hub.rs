@@ -10,6 +10,10 @@
 //!   yongjiaxin  report 0,  FF01:0010   55 30 ...                ->  55 30 .. .. .. .. .. .. LL CA
 //!   ldms        report A0, FFA0:0002   02 25 ...                ->  02 25 LL
 //!
+//!
+//! The Philips Evnia SPK9418 (25AA:2012) is the same maker's (YongJiaXing) firmware with a longer
+//! read on FF01:0010: `55 30 A5 0B 2E 01 01 01` -> `AA 30 .. .. .. .. .. .. LL CC`
+//! (github.com/PlumWolf/philips-f1-web-driver, MIT, docs/protocol.md; #1228).
 //! Not confirmed on hardware here.
 use crate::device::{DeviceKind, DeviceStatus, PollContext};
 use crate::hid::HidDev;
@@ -19,6 +23,7 @@ use crate::util::hex4;
 pub enum Family {
     King,
     Yongjiaxin,
+    Evnia,
     LdMs,
 }
 
@@ -34,15 +39,15 @@ const MODELS: [(u16, u16, &str, Family); 9] = [
     (0x391D, 0x1A29, "VGN Falcon 3 Extreme+", Family::LdMs),
     (0x391D, 0x1A2A, "VGN Falcon 3 Extreme", Family::LdMs),
 ];
-/// Two more yongjiaxin receivers of the same table.
-const MORE: [(u16, u16, &str, Family); 2] =
-    [(0x391D, 0x1A14, "VGN wireless mouse", Family::Yongjiaxin), (0x391D, 0x1A16, "VGN wireless mouse", Family::Yongjiaxin)];
+/// Two more yongjiaxin receivers of the same table, and the Evnia.
+const MORE: [(u16, u16, &str, Family); 3] =
+    [(0x25AA, 0x2012, "Philips Evnia SPK9418", Family::Evnia), (0x391D, 0x1A14, "VGN wireless mouse", Family::Yongjiaxin), (0x391D, 0x1A16, "VGN wireless mouse", Family::Yongjiaxin)];
 
 impl Family {
     fn collection(self) -> (u16, u16) {
         match self {
             Family::King => (0xFF10, 0x0010),
-            Family::Yongjiaxin => (0xFF01, 0x0010),
+            Family::Yongjiaxin | Family::Evnia => (0xFF01, 0x0010),
             Family::LdMs => (0xFFA0, 0x0002),
         }
     }
@@ -53,6 +58,7 @@ pub fn request(family: Family) -> Vec<u8> {
     let (report, body, len): (u8, &[u8], usize) = match family {
         Family::King => (0x20, &[0x11, 0x00, 0x01, 0x01, 0x00, 0x01, 0x00, 0x08], 8),
         Family::Yongjiaxin => (0x00, &[0x55, 0x30], 64),
+        Family::Evnia => (0x00, &[0x55, 0x30, 0xA5, 0x0B, 0x2E, 0x01, 0x01, 0x01], 64),
         Family::LdMs => (0xA0, &[0x02, 0x25], 32),
     };
     let mut r = vec![0u8; len + 1];
@@ -65,7 +71,7 @@ pub fn request(family: Family) -> Vec<u8> {
 pub fn parse(r: &[u8], family: Family) -> Option<(i32, bool)> {
     let body = match family {
         Family::King => r.strip_prefix(&[0x20]).unwrap_or(r),
-        Family::Yongjiaxin => r,
+        Family::Yongjiaxin | Family::Evnia => r,
         Family::LdMs => r.strip_prefix(&[0xA0]).unwrap_or(r),
     };
     let (level, cable) = match family {
@@ -75,6 +81,7 @@ pub fn parse(r: &[u8], family: Family) -> Option<(i32, bool)> {
         }
         // The request read back has no level at [8] either, but is 0 there: refused below.
         Family::Yongjiaxin => (body.len() >= 10 && body[..2] == [0x55, 0x30] && body[2..].iter().any(|&b| b != 0)).then(|| (body[8], body[9] == 1))?,
+        Family::Evnia => (body.len() >= 10 && body[..2] == [0xAA, 0x30]).then(|| (body[8], body[9] == 1))?,
         Family::LdMs => (body.len() >= 3 && body[..2] == [0x02, 0x25] && body[2..].iter().any(|&b| b != 0)).then(|| (body[2], false))?,
     };
     (level <= 100).then_some((i32::from(level), cable))
@@ -124,6 +131,9 @@ mod tests {
         y[8..10].copy_from_slice(&[81, 1]);
         assert_eq!(parse(&y, Family::Yongjiaxin), Some((81, true)));
         assert_eq!(parse(&request(Family::Yongjiaxin)[1..], Family::Yongjiaxin), None);
+        // The Evnia's reply as documented: 100 %, not charging.
+        assert_eq!(parse(&[0xAA, 0x30, 0xA5, 0x0B, 0x0A, 1, 1, 1, 0x64, 0], Family::Evnia), Some((100, false)));
+        assert_eq!(parse(&request(Family::Evnia)[1..], Family::Evnia), None);
         assert_eq!(parse(&[0xA0, 0x02, 0x25, 40], Family::LdMs), Some((40, false)));
         assert_eq!(parse(&[0xA0, 0x02, 0x26, 40], Family::LdMs), None);
     }

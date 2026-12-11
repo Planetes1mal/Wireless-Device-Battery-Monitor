@@ -54,6 +54,8 @@ fn model(id: u8) -> Option<(&'static str, i32, i32)> {
     match id {
         149 => Some(("Flydigi Apex 6", 10, 10)),
         150 | 152 => Some(("Flydigi Apex 6 Pro", 10, 10)),
+        // SDL's model id for the Apex 4; its read and 20 % steps are the reporter's (#1226).
+        84 => Some(("Flydigi Apex 4", 20, 5)),
         130 => Some(("Flydigi Vader 5 Pro", 20, 5)),
         132 | 146..=148 | 151 => Some(("Flydigi Direwolf 4", 20, 5)),
         128 | 129 | 133..=135 => Some(("Flydigi Apex 5", 20, 5)),

@@ -56,6 +56,8 @@ fn keyboard_name(pid: u16) -> Option<&'static str> {
         // (issue #428); it is the Azoth X's own dongle id there (AzothXWireless), read like the Azoth.
         0x1C25 => "ROG Azoth X",
         0x1B42 => "ROG Azoth Extreme",
+        // Read by its owner on this receiver, the same reply as the Azoth (Discord).
+        0x1DA4 => "ROG Azoth Extreme Edition 20",
         0x1CF1 => "ROG Azoth Extreme SE",
         0x1AB0 => "ROG Strix Scope II 96 Wireless",
         0x1B7A => "ROG Strix Scope II 96 RX Wireless",
