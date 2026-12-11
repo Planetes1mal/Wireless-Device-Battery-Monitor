@@ -8,10 +8,11 @@
 //!   battery GET   02 00 60 00 00 00 04 00 00 80 21 00 ... [62]=C7 [63]=00
 //!   reply / push  02 .. .. .. .. .. .. .. .. .. 21 0x 01 NN      NN = level 0..100, FF = not known yet
 //!   charging push 02 .. .. .. .. .. .. .. .. .. 2A .. .. CC      CC = 0 / 1
+//!   RF link push  02 02 60 00 00 00 06 00 00 00 20 02 02 LL      LL = 0 down / 1 up (SharkBar)
 //!
 //! The headset also pushes the level by itself now and then (on change, on power on / off). Asking
-//! too often is reported to make the headset restart, so BatteryHub asks at most every
-//! QUERY_EVERY and otherwise listens: one background thread per dongle keeps the collection open
+//! too often is reported to make the headset restart, so BatteryHub asks every QUERY_EVERY or
+//! once after the radio reconnects and otherwise listens: one thread keeps the collection open
 //! and records every report; the regular poll only reads what it recorded. Dongle and cable are
 //! tracked apart: with the headset on the cable the dongle stays plugged in but gets no replies. A query that gets no
 //! reply means the headset is off or out of range.
@@ -34,6 +35,7 @@ const MODELS: [(u16, u16, &str); 3] = [
 const QUERY_EVERY: Duration = Duration::from_secs(30 * 60);
 /// A reply comes within milliseconds while the headset is linked.
 const REPLY_WAIT: Duration = Duration::from_secs(3);
+const LINK_SETTLE: Duration = Duration::from_millis(600);
 
 #[derive(Default)]
 struct State {
@@ -42,10 +44,51 @@ struct State {
     charging: bool,
     last_query: Option<Instant>,
     last_reply: Option<Instant>,
-    /// A query was sent and nothing came back: headset off.
+    /// The receiver gave no usable battery reading.
     silent: bool,
     /// The dongle was hidden because the headset is on the cable.
     on_cable: bool,
+    rf_link: Option<bool>,
+    query_after_link_up: Option<Instant>,
+}
+
+impl State {
+    fn clear_reading(&mut self) {
+        self.level = None;
+        self.charging = false;
+        self.silent = true;
+    }
+
+    fn update(&mut self, report: Report, is_dongle: bool) {
+        match report {
+            Report::Link(up) if is_dongle && self.rf_link != Some(up) => {
+                self.rf_link = Some(up);
+                self.clear_reading();
+                self.query_after_link_up = up.then(|| Instant::now() + LINK_SETTLE);
+            }
+            Report::Level(n) if self.rf_link != Some(false) => {
+                self.level = Some((n, crate::history::now_secs()));
+                self.last_reply = Some(Instant::now());
+                self.silent = false;
+                self.query_after_link_up = None;
+            }
+            Report::Unknown => {
+                self.last_reply = Some(Instant::now());
+                self.clear_reading();
+            }
+            Report::Charging(on) if self.rf_link != Some(false) => self.charging = on,
+            _ => {}
+        }
+    }
+
+    fn query_due(&self, now: Instant) -> bool {
+        !self.on_cable
+            && self.rf_link != Some(false)
+            && self.query_after_link_up.map_or_else(
+                || self.last_query.is_none_or(|t| now.duration_since(t) >= QUERY_EVERY),
+                |due| now >= due,
+            )
+    }
 }
 
 /// Per product id (dongle, cable).
@@ -72,6 +115,7 @@ pub enum Report {
     Level(i32),
     Unknown,
     Charging(bool),
+    Link(bool),
 }
 
 /// Decodes one input report (report ID at index 0).
@@ -80,6 +124,7 @@ pub fn decode(r: &[u8]) -> Option<Report> {
         return None;
     }
     match r[10] {
+        0x20 if r[2] == 0x60 && r[9] == 0 && r[11] == 0x02 && r[12] == 0x02 && r[13] <= 1 => Some(Report::Link(r[13] == 1)),
         0x21 if matches!(r[11], 0x01 | 0x02) && r[12] == 0x01 => match r[13] {
             0xFF => Some(Report::Unknown),
             n if n <= 100 => Some(Report::Level(n as i32)),
@@ -90,7 +135,7 @@ pub fn decode(r: &[u8]) -> Option<Report> {
     }
 }
 
-fn listener(c: HidColl) {
+fn listener(c: HidColl, is_dongle: bool) {
     let pid = c.pid;
     let Some(d) = HidDev::open(&c) else {
         with(pid, |s| s.running = false);
@@ -98,10 +143,17 @@ fn listener(c: HidColl) {
     };
     let mut failures = 0;
     loop {
-        let due = with(pid, |s| s.last_query.is_none_or(|t| t.elapsed() >= QUERY_EVERY));
+        let due = with(pid, |s| {
+            let now = Instant::now();
+            if !s.query_due(now) {
+                return false;
+            }
+            s.last_query = Some(now);
+            s.query_after_link_up = None;
+            true
+        });
         if due {
             let sent = d.write(&battery_request());
-            with(pid, |s| s.last_query = Some(Instant::now()));
             if !sent {
                 failures += 1;
             }
@@ -110,18 +162,8 @@ fn listener(c: HidColl) {
         match d.read(5_000) {
             Some(r) => {
                 failures = 0;
-                match decode(&r) {
-                    Some(Report::Level(n)) => with(pid, |s| {
-                        s.level = Some((n, crate::history::now_secs()));
-                        s.last_reply = Some(Instant::now());
-                        s.silent = false;
-                    }),
-                    Some(Report::Unknown) => with(pid, |s| {
-                        s.last_reply = Some(Instant::now());
-                        s.silent = false;
-                    }),
-                    Some(Report::Charging(on)) => with(pid, |s| s.charging = on),
-                    None => {}
+                if let Some(report) = decode(&r) {
+                    with(pid, |s| s.update(report, is_dongle));
                 }
             }
             // A timeout takes the full 5 s; an error returns at once (dongle unplugged).
@@ -130,10 +172,11 @@ fn listener(c: HidColl) {
         }
         with(pid, |s| {
             if let Some(q) = s.last_query
+                && !s.silent
                 && q.elapsed() > REPLY_WAIT
                 && s.last_reply.is_none_or(|r| r < q)
             {
-                s.silent = true;
+                s.clear_reading();
             }
         });
         if failures >= 5 {
@@ -152,9 +195,21 @@ pub fn poll(ctx: &mut PollContext) {
         let Some(c) = ctx.find(vid, pid, |c| c.page() == 0xFF14 && c.in_len() == 64 && c.out_len() == 64).into_iter().next() else {
             continue;
         };
-        let started = with(pid, |s| !std::mem::replace(&mut s.running, true));
+        // Headset on the cable: the dongle's last level is stale. Hide it, and have the dongle ask
+        // again once the cable is gone (the listener checks every few seconds).
+        let is_dongle = pid == dongle;
+        let on_cable = is_dongle && ctx.colls.iter().any(|c| c.vid == VID && c.pid == cable);
+        let started = with(pid, |s| {
+            if on_cable {
+                s.clear_reading();
+            } else if s.on_cable {
+                s.last_query = None;
+            }
+            s.on_cable = on_cable;
+            !std::mem::replace(&mut s.running, true)
+        });
         if started {
-            std::thread::spawn(move || listener(c));
+            std::thread::spawn(move || listener(c, is_dongle));
             // The first answer comes within milliseconds while the headset is linked.
             let end = Instant::now() + REPLY_WAIT;
             while Instant::now() < end && with(pid, |s| s.level.is_none() && !s.silent) {
@@ -171,21 +226,6 @@ pub fn poll(ctx: &mut PollContext) {
             grace_sec: 60,
             ..Default::default()
         };
-        // Headset on the cable: the dongle's last level is stale. Hide it, and have the dongle ask
-        // again once the cable is gone (the listener checks every few seconds).
-        let on_cable = pid == dongle && ctx.colls.iter().any(|c| c.vid == VID && c.pid == cable);
-        if pid == dongle {
-            with(pid, |s| {
-                if on_cable {
-                    // No queries meanwhile: the headset is not on the radio link.
-                    s.level = None;
-                    s.last_query = Some(Instant::now());
-                } else if s.on_cable {
-                    s.last_query = None; // cable gone: ask right away
-                }
-                s.on_cable = on_cable;
-            });
-        }
         match level {
             Some((n, at)) if !silent && !on_cable => {
                 st.percent = n;
@@ -229,5 +269,62 @@ mod tests {
         assert_eq!(decode(&rep(0x2A, 0x00, 0x00, 1)), Some(Report::Charging(true)));
         assert_eq!(decode(&rep(0x21, 0x01, 0x01, 150)), None);
         assert_eq!(decode(&rep(0x20, 0x01, 0x01, 50)), None);
+    }
+
+    #[test]
+    fn receiver_reports_power_changes() {
+        let mut frame = [0; 64];
+        frame[..14].copy_from_slice(&[0x02, 0x02, 0x60, 0, 0, 0, 0x06, 0, 0, 0, 0x20, 0x02, 0x02, 0x00]);
+        assert_eq!(decode(&frame), Some(Report::Link(false)));
+        frame[13] = 1;
+        assert_eq!(decode(&frame), Some(Report::Link(true)));
+        frame[13] = 0xFF;
+        assert_eq!(decode(&frame), None);
+    }
+
+    #[test]
+    fn receiver_ignores_cached_data_until_the_link_returns() {
+        let mut state = State { last_query: Some(Instant::now()), ..State::default() };
+        state.update(Report::Level(76), true);
+        state.update(Report::Charging(true), true);
+        state.update(Report::Link(false), true);
+        state.update(Report::Level(76), true);
+        state.update(Report::Charging(true), true);
+        assert!(state.level.is_none());
+        assert!(!state.charging);
+        assert!(!state.query_due(Instant::now() + QUERY_EVERY));
+
+        state.update(Report::Link(true), true);
+        let due = state.query_after_link_up.unwrap();
+        state.update(Report::Link(true), true);
+        assert!(!state.query_due(due - Duration::from_millis(1)));
+        assert!(state.query_due(due));
+        state.update(Report::Level(75), true);
+        assert_eq!(state.level.map(|(level, _)| level), Some(75));
+        assert!(!state.silent);
+        assert!(!state.query_due(due));
+    }
+
+    #[test]
+    fn receiver_discards_the_last_level_when_battery_is_unknown() {
+        let mut state = State::default();
+        state.update(Report::Level(76), true);
+        state.update(Report::Charging(true), true);
+        let mut frame = [0; 64];
+        frame[..14].copy_from_slice(&[0x02, 0x02, 0x60, 0, 0, 0, 0x05, 0, 0, 0x80, 0x21, 0x01, 0x01, 0xFF]);
+        state.update(decode(&frame).unwrap(), true);
+        assert!(state.level.is_none());
+        assert!(state.silent);
+        assert!(!state.charging);
+        state.update(Report::Level(74), true);
+        assert_eq!(state.level.map(|(level, _)| level), Some(74));
+    }
+
+    #[test]
+    fn radio_events_do_not_disconnect_a_wired_headset() {
+        let mut state = State::default();
+        state.update(Report::Level(76), false);
+        state.update(Report::Link(false), false);
+        assert_eq!(state.level.map(|(level, _)| level), Some(76));
     }
 }
