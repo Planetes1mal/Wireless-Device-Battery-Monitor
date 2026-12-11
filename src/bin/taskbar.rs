@@ -814,6 +814,9 @@ struct App {
     sensor_kinds: HashMap<isize, DeviceKind>,
     /// A single-item widget held with the left button: (strip, screen x of the press).
     pull: Option<(HWND, i32)>,
+    /// The sensor widget being dragged is over the row of the sensors' widgets: it takes a place
+    /// in that row instead of one of its own.
+    row_drag: bool,
     /// Devices no shown widget has: left out of the strip's list altogether.
     pool_hidden: HashSet<String>,
     app_icon: Option<HICON>,
@@ -4008,6 +4011,7 @@ impl App {
         // Held where the mouse is on it, or by its middle (the menu was elsewhere).
         let grab = if pt.x >= rc.left && pt.x < rc.right { pt.x - rc.left } else { (rc.right - rc.left) / 2 };
         self.moving = Some((strip, grab, before));
+        self.row_drag = false;
         self.hide_tip();
         unsafe {
             windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(strip);
@@ -4032,14 +4036,62 @@ impl App {
         if self.layout_of(strip).side == SIDE_FREE && self.layout_of(strip).free_x == x {
             return;
         }
+        if self.is_sensor(strip) {
+            self.drag_sensor(strip, bar, x, s);
+            return;
+        }
         self.change_layout(strip, false, |l| {
             l.side = SIDE_FREE;
             l.free_x = x;
             l.dock = 0;
         });
-        if self.is_sensor(strip) {
-            self.place_sensors();
+    }
+
+    /// The dragged sensor widget is now at `x` (logical px): over the row, the readings take the
+    /// order the widgets stand in, so the others step aside once it passes their middle.
+    fn drag_sensor(&mut self, strip: HWND, bar: HWND, x: i32, s: f32) {
+        let mut lay = self.layout_of(strip);
+        (lay.side, lay.free_x, lay.dock) = (SIDE_FREE, x, 0);
+        self.row_drag = false;
+        let row = self.sensor_layout(bar);
+        if row.side != SIDE_FREE {
+            let w = self.view(strip).map_or(0, |v| v.size.cx);
+            let left = (x as f32 * s).round() as i32;
+            // The widgets of the row where they stand, the dragged one by the mouse.
+            let mut places: Vec<(i32, i32, HWND)> = self
+                .sensor_strips
+                .iter()
+                .filter(|m| m.0 == bar)
+                .filter_map(|&(_, h)| {
+                    if h == strip {
+                        return Some((left, left + w, h));
+                    }
+                    (self.layout_of(h).side != SIDE_FREE).then(|| self.widget_rect(bar, h))?.map(|r| (r.0, r.2, h))
+                })
+                .collect();
+            let near = (48.0 * s) as i32;
+            self.row_drag = places.iter().any(|&(a, z, h)| h != strip && left < z + near && left + w > a - near);
+            if self.row_drag {
+                places.sort_by_key(|&(a, z, _)| a + z);
+                let list = self.sensor_list(bar);
+                let mut order: Vec<String> = places
+                    .iter()
+                    .flat_map(|p| {
+                        let kind = self.sensor_kinds.get(&(p.2.0 as isize));
+                        list.iter().filter(move |d| Some(&d.kind) == kind).map(|d| d.key.clone())
+                    })
+                    .collect();
+                order.extend(list.iter().filter(|d| !order.contains(&d.key)).map(|d| d.key.clone()).collect::<Vec<_>>());
+                if list.iter().map(|d| &d.key).ne(order.iter()) {
+                    settings::set_order(&self.sensor_key(bar), &order);
+                    self.sensor_lays.borrow_mut().clear();
+                }
+                lay.order = order;
+            }
         }
+        let key = self.sensor_strip_key(strip);
+        self.sensor_lays.borrow_mut().insert(key, lay);
+        self.place_sensors();
     }
 
     /// The sensors' widgets put somewhere by hand that the dragged `strip` has pushed aside, with
@@ -4078,7 +4130,9 @@ impl App {
         }
         let mut now = self.layout_of(strip);
         let bar = self.bar_of(strip);
-        if keep
+        if std::mem::take(&mut self.row_drag) && keep {
+            now = Layout { order: now.order, ..self.sensor_layout(bar) };
+        } else if keep
             && self.is_sensor(strip)
             && let Some((from, _, to, _)) = self.device_widget_on(bar)
         {
@@ -4161,15 +4215,20 @@ impl App {
             let _ = ScreenToClient(bar, &mut end);
         }
         let devices = self.device_widget_on(bar).map(|(from, _, to, _)| (from, to));
+        let in_row = self.moving.as_ref().map(|m| m.0).filter(|_| self.row_drag);
+        if in_row == Some(strip) {
+            return self.widget_left(bar, br, right, w, s, lay);
+        }
         // All of them are placed in the same order every time, whoever asks, from their layouts
         // and widths alone: the one being dragged, those put somewhere by hand, then the rest.
-        let moving = self.moving.as_ref().map(|m| m.0);
+        let moving = self.moving.as_ref().map(|m| m.0).filter(|_| !self.row_drag);
         let mut row: Vec<(u8, i32, HWND, i32, Layout)> = self
             .sensor_strips
             .iter()
             .filter(|m| m.0 == bar)
             .filter_map(|&(_, h)| {
-                let lay = if h == strip { lay.clone() } else { self.layout_of(h) };
+                // In the row the dragged one is counted where it will land.
+                let lay = if h == strip { lay.clone() } else if in_row == Some(h) { self.sensor_layout(bar) } else { self.layout_of(h) };
                 let w = if h == strip { w } else { self.view(h)?.size.cx };
                 let rank = if moving == Some(h) { 0 } else if lay.side == SIDE_FREE { 1 } else { 2 };
                 // Placed from the end, the later readings come first, so CPU stays leftmost.
@@ -4186,7 +4245,7 @@ impl App {
             }
             // One put by hand (or dragged) goes to the nearest spot; the rest away from their side.
             let way = (lay.side != SIDE_FREE).then(|| gives_way_leftwards(&lay));
-            let left = free_spot(left, w, &taken, gap, end.x - w, way);
+            let left = free_spot(left, w, &taken, 0, end.x - w, way);
             if h == strip {
                 return Some(left);
             }
@@ -5123,7 +5182,7 @@ impl App {
                 // Shown, same size, only a new place: it glides there (glide_step), like the main strip.
                 let same_size = cur.right - cur.left == size.cx && cur.bottom - cur.top == size.cy;
                 let mut glides = self.mirror_glides.borrow_mut();
-                if !hidden && same_size && !self.popping(strip) && self.moving.is_none() {
+                if !hidden && same_size && !self.popping(strip) && self.moving.as_ref().is_none_or(|m| m.0 != strip) {
                     let from = POINT { x: cur.left, y: cur.top };
                     match glides.iter_mut().find(|g| g.0 == strip) {
                         Some(g) if g.2 == sp => {}
