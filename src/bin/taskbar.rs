@@ -683,9 +683,11 @@ struct App {
     card_scrim: COLORREF,
     /// Scratch buffers of the card's blur, kept while the card is open.
     blur_scratch: BlurScratch,
-    /// Hour picked on the card's chart with the mouse (device key, time): its level and change
+    /// Minute picked on the card's chart with the mouse (device key, time): its level and change
     /// are shown above the chart.
     card_scrub: Option<(String, u64)>,
+    /// Where the mouse was when it last picked that time.
+    card_scrub_at: (i32, i32),
     /// Top and bottom of the card's chart (card pixels), to map the mouse to a time.
     card_chart_y: (i32, i32),
     /// DPI chips of the card being rendered (taken into its CardContent), and the chip under the
@@ -1171,18 +1173,11 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().map(|mut a| f(&mut a)))
 }
 
-/// The time picked on the card's chart for a mouse at `t`: the nearest whole hour (local time)
-/// within 12 hours of now, or now itself.
-fn snap_hour(t: f64, now: u64) -> u64 {
-    let l = batteryhub::dashboard::local(now);
-    let base = now - (l.minute as u64 * 60 + l.second as u64);
-    let (lo, hi) = (now.saturating_sub(12 * 3600), now + 12 * 3600);
-    (-13i64..=13)
-        .map(|k| (base as i64 + k * 3600) as u64)
-        .filter(|h| (lo..=hi).contains(h))
-        .chain(std::iter::once(now))
-        .min_by(|a, b| (*a as f64 - t).abs().total_cmp(&(*b as f64 - t).abs()))
-        .unwrap_or(now)
+/// The time picked on the card's chart for a mouse at `t`: the nearest whole minute within 12
+/// hours of `now`.
+fn snap_minute(t: f64, now: u64) -> u64 {
+    let minute = (t / 60.0).round() as u64 * 60;
+    minute.clamp(now.saturating_sub(12 * 3600), now + 12 * 3600)
 }
 
 /// A change of level for the card: "−2%", "+5%", "−0.4%" (tenths below 1 %, with the language's
@@ -6568,6 +6563,11 @@ impl App {
             }
         }
         let (cx, cy) = (pt.x - rc.left, pt.y - rc.top);
+        // A move that went nowhere (a redraw can send one) must not undo the wheel's steps.
+        if self.card_scrub.is_some() && self.card_scrub_at == (cx, cy) {
+            return;
+        }
+        self.card_scrub_at = (cx, cy);
         // Over a DPI chip: highlight it, and leave the chart's hour alone.
         let slot = content.dpi_hits.iter().find(|h| cx >= h.x0 && cx <= h.x1 && cy >= h.y0 && cy <= h.y1).map(|h| h.stage);
         self.set_card_dpi_hover(slot);
@@ -6581,9 +6581,18 @@ impl App {
         let pick = on_chart.then(|| {
             let now = batteryhub::history::now_secs();
             let f = ((cx - x0) as f64 / (x1 - x0).max(1) as f64).clamp(0.0, 1.0);
-            (content.key.clone(), snap_hour(now.saturating_sub(12 * 3600) as f64 + f * 24.0 * 3600.0, now))
+            (content.key.clone(), snap_minute(now.saturating_sub(12 * 3600) as f64 + f * 24.0 * 3600.0, now))
         });
         self.set_card_scrub(pick);
+    }
+
+    /// The wheel over the card's chart: the picked time moves a minute (the chart is only a few
+    /// minutes to a pixel).
+    fn card_wheel(&mut self, up: bool) {
+        let Some((key, t)) = self.card_scrub.clone() else { return };
+        let now = batteryhub::history::now_secs();
+        let t = if up { t + 60 } else { t - 60 };
+        self.set_card_scrub(Some((key, snap_minute(t as f64, now))));
     }
 
     fn set_card_scrub(&mut self, pick: Option<(String, u64)>) {
@@ -11378,6 +11387,10 @@ extern "system" fn card_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         match msg {
             WM_MOUSEMOVE => {
                 with_app(|a| a.card_mouse());
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                with_app(|a| a.card_wheel((wp.0 >> 16) as u16 as i16 > 0));
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
