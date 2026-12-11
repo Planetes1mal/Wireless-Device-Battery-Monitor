@@ -4928,7 +4928,10 @@ impl App {
             } else {
                 self.mirror_glides.borrow().iter().find(|g| g.0 == strip).map(|g| {
                     let mut to = g.2;
-                    let _ = ScreenToClient(bar, &mut to);
+                    // A popup's target is in screen coordinates, a child's already in the bar's.
+                    if !is_child(strip) {
+                        let _ = ScreenToClient(bar, &mut to);
+                    }
                     to
                 })
             };
@@ -4949,6 +4952,21 @@ impl App {
             let hidden = !IsWindowVisible(strip).as_bool();
             let same = cp.x == left && cp.y == top && cur.right - cur.left == size.cx && cur.bottom - cur.top == size.cy;
             if is_child(strip) {
+                // Shown, same size, only a new place: it glides there, like the main strip.
+                let same_size = cur.right - cur.left == size.cx && cur.bottom - cur.top == size.cy;
+                if !hidden && !same && same_size && !self.popping(strip) && self.moving.is_none() && !segmented(bar) {
+                    let to = POINT { x: left, y: top };
+                    let mut glides = self.mirror_glides.borrow_mut();
+                    match glides.iter_mut().find(|g| g.0 == strip) {
+                        Some(g) if g.2 == to => {}
+                        Some(g) => *g = (strip, cp, to, Instant::now()),
+                        None => glides.push((strip, cp, to, Instant::now())),
+                    }
+                    let _ = SetWindowPos(strip, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    SetTimer(Some(self.main), TIMER_GLIDE, 15, None);
+                    return;
+                }
+                self.mirror_glides.borrow_mut().retain(|g| g.0 != strip);
                 if hidden || !same || covered_by_others(strip) {
                     let _ = SetWindowPos(strip, Some(HWND_TOP), left, top, size.cx, size.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     if !self.popping(strip) {
@@ -5359,7 +5377,15 @@ impl App {
             }
             let e = glide_ease(t0);
             let at = POINT { x: from.x + ((to.x - from.x) as f32 * e).round() as i32, y: from.y + ((to.y - from.y) as f32 * e).round() as i32 };
-            if let Some(v) = self.view(strip) {
+            if is_child(strip) {
+                unsafe {
+                    let _ = SetWindowPos(strip, None, at.x, at.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                // Its image again once it is there: a move can drop it (see show_mirror_at).
+                if e >= 1.0 {
+                    self.push(strip);
+                }
+            } else if let Some(v) = self.view(strip) {
                 let px = if strip == self.hovered && v.lit.len() == v.px.len() { &v.lit } else { &v.px };
                 self.push_px_at(strip, px, v.size, Some(at));
             }
