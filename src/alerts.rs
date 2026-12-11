@@ -161,6 +161,38 @@ impl FullAlerts {
     }
 }
 
+/// The evening's "charge it before bed" reminder: once per device between the chosen hour and
+/// four in the morning.
+#[derive(Default)]
+pub struct BedtimeAlerts(HashSet<String>);
+
+impl BedtimeAlerts {
+    /// `hour` of the day is in the reminding hours; outside them everything is forgotten, so the
+    /// next evening reminds again.
+    pub fn evening(&mut self, hour: u32, from: u32) -> bool {
+        let evening = hour >= from || hour < 4;
+        if !evening {
+            self.0.clear();
+        }
+        evening
+    }
+
+    /// `device` needs the reminder: at or below `below` percent, not charging, not reminded yet.
+    pub fn due(&self, device: &DeviceStatus, below: i32) -> bool {
+        !device.is_system()
+            && !device.key.starts_with("demo:")
+            && device.connected
+            && !device.charging
+            && !device.is_full()
+            && (0..=below).contains(&device.percent)
+            && !self.0.contains(&device.key)
+    }
+
+    pub fn reminded(&mut self, key: &str) {
+        self.0.insert(key.to_string());
+    }
+}
+
 /// Two-stage low-battery sound alert (20% and 10%) with hysteresis (>25% and >15%).
 #[derive(Default)]
 pub struct VoiceAlerts {
@@ -604,6 +636,23 @@ impl Drop for Vibrations {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bedtime_reminds_once_an_evening() {
+        let mut bed = super::BedtimeAlerts::default();
+        let mut mouse = crate::device::DeviceStatus { key: "m".into(), percent: 25, connected: true, ..Default::default() };
+        assert!(!bed.evening(16, 17));
+        assert!(bed.evening(17, 17) && bed.due(&mouse, 30));
+        bed.reminded("m");
+        assert!(bed.evening(2, 17) && !bed.due(&mouse, 30));
+        assert!(!bed.evening(4, 17));
+        assert!(bed.evening(20, 17) && bed.due(&mouse, 30));
+        mouse.charging = true;
+        assert!(!bed.due(&mouse, 30));
+        mouse.charging = false;
+        mouse.percent = 31;
+        assert!(!bed.due(&mouse, 30));
+    }
+
     #[test]
     fn full_is_announced_once_after_charging() {
         let mut full = super::FullAlerts::default();

@@ -369,6 +369,15 @@ const ID_SOUND_TOGGLE: usize = 220;
 const ID_NOTIFY_FULL: usize = 280;
 /// "Disconnect idle controllers": menu ids from here on, one per `idle_pads::CHOICES`.
 const ID_IDLE_PADS_FIRST: usize = 281;
+const ID_BEDTIME: usize = 290;
+const ID_BEDTIME_BELOW_FIRST: usize = 291;
+const BEDTIME_BELOW: [u32; 6] = [20, 30, 40, 50, 60, 70];
+const ID_BEDTIME_FROM_FIRST: usize = 300;
+/// Hours the evening reminder can start at.
+const BEDTIME_FROM: [u32; 8] = [16, 17, 18, 19, 20, 21, 22, 23];
+const ID_RESET_POSITIONS: usize = 310;
+const ID_BEDTIME_NOT_GAMES: usize = 311;
+const ID_BEDTIME_NOT_VIDEOS: usize = 312;
 const ID_SOUND_IMPORT: usize = 221;
 const ID_SOUND_TEST: usize = 222;
 const ID_SOUND_RESET: usize = 223;
@@ -859,6 +868,7 @@ struct App {
     low_queue: VecDeque<String>,
     full_alerts: alerts::FullAlerts,
     full_queue: VecDeque<String>,
+    bedtime_alerts: alerts::BedtimeAlerts,
     notify_full: bool,
     vibrations: alerts::Vibrations,
     voice_alerts: alerts::VoiceAlerts,
@@ -3991,6 +4001,23 @@ impl App {
         self.sync_mirrors();
     }
 
+    /// Every widget back to its first place, next to the clock.
+    fn reset_positions(&mut self) {
+        // The sensors: one place for all again, theirs forgotten.
+        for (bar, strip) in self.sensor_strips.clone() {
+            save_layout(&self.sensor_key(bar), &Layout::default());
+            batteryhub::util::reg_delete_value(&self.sensor_strip_key(strip), "WidgetLeft");
+        }
+        self.sensor_lays.borrow_mut().clear();
+        let strips: Vec<HWND> = std::iter::once(self.strip).chain(self.mirrors.iter().chain(&self.parked).map(|m| m.1)).collect();
+        for strip in strips {
+            self.change_layout(strip, true, |l| {
+                (l.side, l.offset, l.offset_y, l.free_x, l.dock) = (SIDE_RIGHT, 0, 0, 0, 0);
+            });
+        }
+        self.place_sensors();
+    }
+
     /// "Change position": the widget in `strip` follows the mouse along its taskbar until a click.
     fn begin_move(&mut self, strip: HWND) {
         let strip = if self.view(strip).is_some() { strip } else { self.strip };
@@ -4478,6 +4505,7 @@ impl App {
 
     /// One tick of the 1 s placement timer: keep the strip in place, or fall back.
     fn tick(&mut self) {
+        self.bedtime_step();
         if !self.use_tray_space || self.icons_mode || self.primary_hidden || self.vertical {
             self.tray_space.clear(self.main);
         }
@@ -7879,19 +7907,51 @@ impl App {
         }
     }
 
+    /// In the evening: says once which device to charge before bed, at a moment when the user is
+    /// at the computer and neither playing nor watching.
+    fn bedtime_step(&mut self) {
+        if !bedtime_on() || self.notify_icon.is_some() {
+            return;
+        }
+        let hour = batteryhub::dashboard::local(batteryhub::history::now_secs()).hour as u32;
+        if !self.bedtime_alerts.evening(hour, bedtime_from()) {
+            return;
+        }
+        let below = bedtime_below() as i32;
+        let Some((key, name, percent)) = self
+            .devices
+            .values()
+            .map(|t| &t.status)
+            .find(|s| !self.hidden.contains(&s.key) && self.bedtime_alerts.due(s, below))
+            .map(|s| (s.key.clone(), s.name.clone(), s.percent))
+        else {
+            return;
+        };
+        if !free_to_be_told() {
+            return;
+        }
+        self.bedtime_alerts.reminded(&key);
+        let title = trf("Charge {name} before bed", &[("name", &name)]);
+        self.notify_info(percent, &title, &trf("{percent}% left.", &[("percent", &percent.to_string())]));
+    }
+
     /// The same kind of notification for a device that has finished charging.
     fn notify_charged(&mut self, name: &str) {
+        self.notify_info(100, &trf("{name} is fully charged", &[("name", name)]), &tr("You can unplug it."));
+    }
+
+    /// A notification with the level as its icon.
+    fn notify_info(&mut self, level: i32, title: &str, text: &str) {
         let size = unsafe { windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, windows::Win32::UI::HiDpi::GetDpiForSystem()) };
-        let Some(icon) = ui::number_icon("100", ui::low_color(self.light), 100, size, self.light) else { return };
+        let Some(icon) = ui::number_icon(&level.to_string(), ui::low_color(self.light), level, size, self.light) else { return };
         let mut d = self.notification_data();
         d.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_INFO;
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = icon;
         d.dwInfoFlags = NIIF_INFO;
-        let title = trf("{name} is fully charged", &[("name", name)]);
-        ui::fill_wide(&mut d.szTip, &title);
-        ui::fill_wide(&mut d.szInfoTitle, &title);
-        ui::fill_wide(&mut d.szInfo, &tr("You can unplug it."));
+        ui::fill_wide(&mut d.szTip, title);
+        ui::fill_wide(&mut d.szInfoTitle, title);
+        ui::fill_wide(&mut d.szInfo, text);
         unsafe {
             if !Shell_NotifyIconW(NIM_ADD, &d).as_bool() {
                 let _ = DestroyIcon(icon);
@@ -8560,6 +8620,75 @@ fn refresh_on_change() -> bool {
         }
         v => v != 0,
     }
+}
+
+/// The evening charging reminder (off by default).
+fn bedtime_on() -> bool {
+    batteryhub::util::reg_get_dword(SETTINGS_KEY, "BedtimeReminder").unwrap_or(0) != 0
+}
+
+fn bedtime_below() -> u32 {
+    batteryhub::util::reg_get_dword(SETTINGS_KEY, "BedtimeBelow").filter(|v| BEDTIME_BELOW.contains(v)).unwrap_or(30)
+}
+
+fn bedtime_from() -> u32 {
+    batteryhub::util::reg_get_dword(SETTINGS_KEY, "BedtimeFrom").filter(|v| BEDTIME_FROM.contains(v)).unwrap_or(20)
+}
+
+/// Browsers and video players: full screen they are being watched, not played.
+const VIDEO_APPS: [&str; 15] = [
+    "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "librewolf.exe",
+    "vlc.exe", "mpv.exe", "mpc-hc.exe", "mpc-hc64.exe", "potplayermini64.exe", "wmplayer.exe",
+    "microsoft.media.player.exe", "applicationframehost.exe",
+];
+
+/// File name (lower case) of the program whose window is in front.
+fn front_program() -> String {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    let mut path = [0u16; 520];
+    let mut len = path.len() as u32;
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(path.as_mut_ptr()), &mut len).is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(process);
+        if !ok {
+            return String::new();
+        }
+    }
+    let path = String::from_utf16_lossy(&path[..len as usize]).to_lowercase();
+    path.rsplit('\\').next().unwrap_or_default().to_string()
+}
+
+/// What is going on: (playing, watching). Playing is a full-screen program that is no browser or
+/// video player; watching is any program keeping the display on, as players and browsers do while
+/// a video runs (a voice call does not).
+fn playing_or_watching() -> (bool, bool) {
+    use windows::Win32::System::Power::{CallNtPowerInformation, ES_DISPLAY_REQUIRED, SystemExecutionState};
+    let playing = full_screen_app_running() && !VIDEO_APPS.contains(&front_program().as_str());
+    let mut state = 0u32;
+    let asked = unsafe { CallNtPowerInformation(SystemExecutionState, None, 0, Some((&mut state as *mut u32).cast()), size_of::<u32>() as u32) };
+    (playing, !playing && asked.is_ok() && state & ES_DISPLAY_REQUIRED.0 != 0)
+}
+
+/// A good moment for a reminder: someone at the keyboard or mouse in the last five minutes, and
+/// not playing or watching, unless the user wants to be told then too.
+fn free_to_be_told() -> bool {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let (playing, watching) = playing_or_watching();
+    if (playing && bedtime_quiet("BedtimeNotInGames")) || (watching && bedtime_quiet("BedtimeNotInVideos")) {
+        return false;
+    }
+    let mut input = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // A video watched on purpose has nobody touching anything.
+    watching || unsafe { GetLastInputInfo(&mut input).as_bool() && GetTickCount().wrapping_sub(input.dwTime) < 5 * 60 * 1000 }
+}
+
+/// "Not while playing" / "Not while watching": both on until turned off.
+fn bedtime_quiet(name: &str) -> bool {
+    batteryhub::util::reg_get_dword(SETTINGS_KEY, name).unwrap_or(1) != 0
 }
 
 /// No battery reads while a full-screen game is in focus: they make some games stutter (#1036).
@@ -9332,12 +9461,14 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
         ID_BACKGROUND | ID_COMPACT | ID_SHOW_EMPTY | ID_LOCK_ORDER | ID_CHARGE_ANIM
         | ID_RING | ID_CONNECTION_ICONS | ID_LEVEL_COLORS | ID_GREY_CARD | ID_SHOW_BAR | ID_SHOW_PERCENT
         | ID_CAPTIONS | ID_TEXT_BOLD | ID_AUTOSTART | ID_ON_CHANGE | ID_PAUSE_IN_GAMES | ID_MOUSE_DPI
-        | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_SOUND_RESET | ID_TEMPERATURE_CELSIUS | ID_TEMPERATURE_FAHRENHEIT | ID_TEMPERATURE_TEXT => Update,
+        | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_BEDTIME | ID_BEDTIME_NOT_GAMES | ID_BEDTIME_NOT_VIDEOS | ID_SOUND_RESET | ID_TEMPERATURE_CELSIUS | ID_TEMPERATURE_FAHRENHEIT | ID_TEMPERATURE_TEXT => Update,
         id if (ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len()).contains(&id)
             || (ID_INTERVAL_BASE..ID_INTERVAL_BASE + INTERVALS.len()).contains(&id)
             || (ID_KEEP_LEVEL_BASE..ID_KEEP_LEVEL_BASE + KEEP_LEVEL_HOURS.len()).contains(&id)
             || (ID_HOT_FIRST..ID_HOT_FIRST + HOT_CHOICES.len()).contains(&id)
-            || (ID_IDLE_PADS_FIRST..ID_IDLE_PADS_FIRST + batteryhub::idle_pads::CHOICES.len()).contains(&id) => Update,
+            || (ID_IDLE_PADS_FIRST..ID_IDLE_PADS_FIRST + batteryhub::idle_pads::CHOICES.len()).contains(&id)
+            || (ID_BEDTIME_BELOW_FIRST..ID_BEDTIME_BELOW_FIRST + BEDTIME_BELOW.len()).contains(&id)
+            || (ID_BEDTIME_FROM_FIRST..ID_BEDTIME_FROM_FIRST + BEDTIME_FROM.len()).contains(&id) => Update,
         ID_MIRRORING | ID_PS_BLUETOOTH | ID_SYSTEM_STATS | ID_GPU_TEMPERATURE | ID_NETWORK_SPEED
         | ID_POSITION_LEFT | ID_POSITION_RIGHT
         | ID_HEIGHT_UP | ID_HEIGHT_DOWN | ID_LANG_AUTO => Restore,
@@ -9662,6 +9793,8 @@ unsafe fn show_menu_once(
                 }
                 let _ = AppendMenuW(position, MF_STRING | check(lock_order), ID_LOCK_ORDER, &windows::core::HSTRING::from(tr("Lock device positions")));
                 icons.set(position, ID_LOCK_ORDER as u32, false, ui::glyph::LOCK);
+                let _ = AppendMenuW(position, MF_STRING, ID_RESET_POSITIONS, &windows::core::HSTRING::from(tr("Reset widget positions")));
+                icons.set(position, ID_RESET_POSITIONS as u32, false, ui::glyph::RESET);
                 let n = GetMenuItemCount(Some(menu));
                 let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, position.0 as usize, &windows::core::HSTRING::from(tr("Widget position")));
                 icons.set(menu, n as u32, true, ui::glyph::SETTINGS);
@@ -9796,6 +9929,27 @@ unsafe fn show_menu_once(
                 }
                 let notify_full = with_app(|a| a.notify_full).unwrap_or_default();
                 let _ = AppendMenuW(notices, MF_STRING | check(notify_full), ID_NOTIFY_FULL, &windows::core::HSTRING::from(tr("Notify when fully charged")));
+                if let Ok(sub) = CreatePopupMenu() {
+                    ui::MenuIcons::check_or_icon(sub);
+                    let _ = AppendMenuW(sub, MF_STRING | check(bedtime_on()), ID_BEDTIME, &windows::core::HSTRING::from(tr("Remind me to charge")));
+                    let _ = AppendMenuW(sub, MF_STRING | check(bedtime_quiet("BedtimeNotInGames")), ID_BEDTIME_NOT_GAMES, &windows::core::HSTRING::from(tr("Not while playing")));
+                    let _ = AppendMenuW(sub, MF_STRING | check(bedtime_quiet("BedtimeNotInVideos")), ID_BEDTIME_NOT_VIDEOS, &windows::core::HSTRING::from(tr("Not while watching a video")));
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    for (title, choices, chosen, first, unit) in [
+                        (tr("When below"), &BEDTIME_BELOW[..], bedtime_below(), ID_BEDTIME_BELOW_FIRST, "%"),
+                        (tr("From this hour"), &BEDTIME_FROM[..], bedtime_from(), ID_BEDTIME_FROM_FIRST, ":00"),
+                    ] {
+                        if let Ok(values) = CreatePopupMenu() {
+                            for (n, &value) in choices.iter().enumerate() {
+                                let _ = AppendMenuW(values, MF_STRING | check(value == chosen), first + n, &windows::core::HSTRING::from(format!("{value}{unit}")));
+                            }
+                            let _ = AppendMenuW(sub, MF_STRING | MF_POPUP, values.0 as usize, &windows::core::HSTRING::from(title));
+                        }
+                    }
+                    let n = GetMenuItemCount(Some(notices));
+                    let _ = AppendMenuW(notices, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Evening charging reminder")));
+                    icons.set(notices, n as u32, true, ui::glyph::BOLT);
+                }
                 let n = GetMenuItemCount(Some(menu));
                 let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, notices.0 as usize, &windows::core::HSTRING::from(tr("Notifications")));
                 icons.set(menu, n as u32, true, ui::glyph::BELL);
@@ -10226,6 +10380,22 @@ unsafe fn show_menu_once(
                 ID_PS_BLUETOOTH => {
                     save_dword(batteryhub::drivers::playstation::BT_FULL_VALUE, !ps_bluetooth() as u32);
                     with_app(|a| a.start_poll());
+                }
+                ID_BEDTIME => {
+                    save_dword("BedtimeReminder", !bedtime_on() as u32);
+                    // Turned on again, it may remind again the same evening.
+                    with_app(|a| a.bedtime_alerts = alerts::BedtimeAlerts::default());
+                }
+                id if (ID_BEDTIME_BELOW_FIRST..ID_BEDTIME_BELOW_FIRST + BEDTIME_BELOW.len()).contains(&id) => {
+                    save_dword("BedtimeBelow", BEDTIME_BELOW[id - ID_BEDTIME_BELOW_FIRST]);
+                }
+                id if (ID_BEDTIME_FROM_FIRST..ID_BEDTIME_FROM_FIRST + BEDTIME_FROM.len()).contains(&id) => {
+                    save_dword("BedtimeFrom", BEDTIME_FROM[id - ID_BEDTIME_FROM_FIRST]);
+                }
+                ID_BEDTIME_NOT_GAMES => save_dword("BedtimeNotInGames", !bedtime_quiet("BedtimeNotInGames") as u32),
+                ID_BEDTIME_NOT_VIDEOS => save_dword("BedtimeNotInVideos", !bedtime_quiet("BedtimeNotInVideos") as u32),
+                ID_RESET_POSITIONS => {
+                    with_app(|a| a.reset_positions());
                 }
                 ID_NOTIFY_FULL => {
                     with_app(|a| {
