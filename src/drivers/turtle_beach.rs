@@ -9,14 +9,15 @@
 //!
 //! The answer is JSON split over reports; key "240" is the level. Nothing is changed. No charging.
 //!
-//! Stealth Pro II (charging dock 229B, Xbox transmitter 2285, headset on its cable 229E): the same
+//! Stealth Pro II (charging dock 229B, Xbox transmitters 2283 and 2285, headset on its cable 229E): the same
 //! record, asked as the vendor's Swarm II app asks it (HaloBattery, MIT, providers/turtlebeach.py,
 //! from captures of the app): the "SInf" session ask, then "SGSI" with the captured token and with a
 //! new session's. Key "250" = 1 while charging. 2287, the PC edition's dock (#921), is asked the same
 //! way; nobody has confirmed it.
 use crate::device::{DeviceKind, DeviceStatus, PollContext};
 use crate::hid::{self, HidColl, HidDev};
-use crate::util::sleep_ms;
+use crate::util::{Deadline, sleep_ms};
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const VID: u16 = 0x10F5;
@@ -27,7 +28,8 @@ const GET_GSI: [u8; 14] = [0x05, 0x5A, 0x0A, 0x00, 0x02, 0x99, 0x40, 0x01, 0x00,
 const READS: usize = 30;
 
 /// Stealth Pro II: (pid, cable); transmitters first.
-const PRO2: [(u16, bool); 4] = [(0x229B, false), (0x2285, false), (PC_DOCK, false), (0x229E, true)];
+const PRO2: [(u16, bool); 5] = [(0x229B, false), (XBOX_2283, false), (0x2285, false), (PC_DOCK, false), (0x229E, true)];
+const XBOX_2283: u16 = 0x2283;
 const PC_DOCK: u16 = 0x2287;
 
 /// One of the app's asks: a 62-byte output report 06 naming the record, with its kind and token.
@@ -98,6 +100,85 @@ fn charging(payload: &str) -> bool {
     payload.rsplit_once("\"250\":\"").is_some_and(|(_, v)| v.starts_with('1'))
 }
 
+/// Swarm II can take the first report of a 2283 SGSI reply. The next report still
+/// carries the ordered 230/240/250 fields. Never pair a level with a later reply's flag.
+fn xbox_gsi(text: &str) -> Option<(i32, bool)> {
+    for key in [r#""OR":""#, r#""UP":""#] {
+        if let Some((_, record)) = text.rsplit_once(key)
+            && !record.starts_with("GSI\"")
+        {
+            return None;
+        }
+    }
+    let (_, fields) = text.rsplit_once(r#""230":""#)?;
+    let (source, fields) = fields.split_once(r#"","240":""#)?;
+    let (level, fields) = fields.split_once(r#"","250":""#)?;
+    let (flag, _) = fields.split_once('"')?;
+    source.parse::<u8>().ok()?;
+    let percent = level.parse::<u8>().ok().filter(|&n| n <= 100)?;
+    match flag {
+        "0" | "1" => Some((percent.into(), flag == "1")),
+        _ => None,
+    }
+}
+
+fn read_xbox_gsi(d: &HidDev) -> Option<(i32, bool)> {
+    // At the usual 60 ms interval Swarm II can consume the whole reply between reads.
+    let until = Deadline::in_ms(280);
+    let mut payload = Vec::new();
+    while !until.passed() && payload.len() < 1024 {
+        let Some(r) = d.get_input_report(0x07).filter(|r| r.len() >= 3 && r[0] == 7 && r[1] > 0) else {
+            sleep_ms(1);
+            continue;
+        };
+        payload.extend_from_slice(&r[3..3 + (r[1] as usize).min(r.len() - 3)]);
+        if let Some(status) = xbox_gsi(&String::from_utf8_lossy(&payload)) {
+            return Some(status);
+        }
+    }
+    None
+}
+
+/// Swarm II and GetInputReport consume the same queue on 2283. Let Swarm read
+/// the reply when possible. Only a new full GSI after our request is eligible.
+fn swarm_reply(bytes: &[u8]) -> Option<(i32, bool)> {
+    String::from_utf8_lossy(bytes).lines().rev().find_map(|line| {
+        let (_, document) = line.split_once(" parse_coapResource data::")?;
+        if !document.starts_with(r#"{"OR":"GSI","KVP":{"#) || !document.ends_with("}}") {
+            return None;
+        }
+        xbox_gsi(document)
+    })
+}
+
+fn ask_via_swarm(d: &HidDev, request: &[u8]) -> Option<(i32, bool)> {
+    let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?).join(r"Turtle Beach\Swarm II\Log\STEALTH_PRO_II");
+    // Swarm names each session YYYY_MM_DD_HH_MM_SS.txt.
+    let entry = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && e.path().extension().is_some_and(|s| s == "txt"))
+        .max_by_key(|e| e.file_name())?;
+    let mut log = std::fs::File::open(entry.path()).ok()?;
+    log.seek(SeekFrom::End(0)).ok()?;
+    if !d.write(request) {
+        return None;
+    }
+    let mut data = [0; 4096];
+    let mut len = 0;
+    for _ in 0..10 {
+        sleep_ms(30);
+        let n = log.read(&mut data[len..]).ok()?;
+        len += n;
+        if n != 0
+            && let Some(status) = swarm_reply(&data[..len])
+        {
+            return Some(status);
+        }
+    }
+    None
+}
+
 /// The session ask has been answered before: silence to it then means nobody is there.
 static SESSION_ANSWERS: AtomicBool = AtomicBool::new(false);
 
@@ -105,10 +186,22 @@ fn read_pro2(c: &HidColl) -> Option<(i32, bool)> {
     let d = HidDev::open(c)?;
     let session = (ask_record(0xC0, [0x4A, 0x01], b"SInf"), 10);
     let mut payload = Vec::new();
-    let asks = [session, (ask_record(0x44, [0x14, 0x04], b"SGSI"), 16), (ask_record(0x44, [0x11, 0x01], b"SGSI"), 6)];
-    for (i, (request, reads)) in asks.into_iter().enumerate() {
+    let gsi = (ask_record(0x44, [0x14, 0x04], b"SGSI"), 16);
+    let fresh = (ask_record(0x44, [0x11, 0x01], b"SGSI"), 6);
+    if c.pid == XBOX_2283
+        && let Some(status) = ask_via_swarm(&d, &gsi.0)
+    {
+        return Some(status);
+    }
+    for (i, (request, reads)) in [session, gsi, fresh].into_iter().enumerate() {
         if !d.write(&request) {
             return None;
+        }
+        if c.pid == XBOX_2283 && i > 0 {
+            if let Some(status) = read_xbox_gsi(&d) {
+                return Some(status);
+            }
+            continue;
         }
         for _ in 0..reads {
             sleep_ms(60); // the app's own pace
@@ -118,11 +211,18 @@ fn read_pro2(c: &HidColl) -> Option<(i32, bool)> {
             }
             payload.extend_from_slice(&r[3..3 + (r[1] as usize).min(r.len() - 3)]);
             let text = String::from_utf8_lossy(&payload);
-            if let Some(found) = level(&text) {
+            if c.pid == XBOX_2283 {
+                if text.contains("\"GSI\"")
+                    && let Some(status) = xbox_gsi(&text)
+                {
+                    return Some(status);
+                }
+            } else if let Some(found) = level(&text) {
                 return Some((found, charging(&text)));
             }
         }
-        if i == 0 {
+        // On 2283 Swarm II may also have consumed the session reply.
+        if i == 0 && c.pid != XBOX_2283 {
             if !payload.is_empty() {
                 SESSION_ANSWERS.store(true, Ordering::Relaxed);
             } else if SESSION_ANSWERS.load(Ordering::Relaxed) {
@@ -218,6 +318,52 @@ pub fn poll(ctx: &mut PollContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pro2_xbox_2283_uses_the_vendor_collection_and_shared_headset_key() {
+        let consumer = HidColl { vid: VID, pid: 0x2283, iface: 3, usage_page: 0x000C, usage_id: 1, input_len: 2, ..Default::default() };
+        let vendor = HidColl { usage_page: 0xFF13, input_len: 62, output_len: 62, ..consumer.clone() };
+        let mut ctx = PollContext { colls: vec![consumer], ..Default::default() };
+        poll(&mut ctx);
+        assert!(ctx.out.is_empty());
+        assert!(!ctx.is_claimed(VID, 0x2283));
+
+        ctx.colls.push(vendor);
+        poll(&mut ctx);
+        assert!(ctx.is_claimed(VID, 0x2283));
+        assert_eq!(ctx.out.len(), 1);
+        let s = &ctx.out[0];
+        assert_eq!(s.key, "turtlebeach:stealthpro2");
+        assert_eq!(s.kind, DeviceKind::Headset);
+        assert_eq!(s.via, "2.4 GHz dongle");
+        assert_eq!(s.hw, Some((VID, 0x2283)));
+        assert!(s.asleep); // No device at the fixture's empty path.
+    }
+
+    #[test]
+    fn pro2_xbox_2283_reads_the_middle_report_with_swarm_open() {
+        // Report 07 (59 payload bytes) on firmware 4.107.703. Swarm II had read the header.
+        let middle = r#"":"0","220":"My Headset","230":"2","240":"51","250":"1","26"#;
+        assert_eq!(xbox_gsi(middle), Some((51, true)));
+        assert_eq!(level(middle), None); // Other models still require a GSI header.
+        assert_eq!(xbox_gsi(r#"{"OR":"GSI","KVP":{"230":"2","240":"0","250":"0"}}"#), Some((0, false)));
+        assert_eq!(xbox_gsi(r#""230":"2","240":"100","250":"1""#), Some((100, true)));
+        assert_eq!(xbox_gsi(r#""230":"2","240":"101","250":"1""#), None);
+        assert_eq!(xbox_gsi(r#""230":"2","240":"51","250":"1"#), None);
+        assert_eq!(xbox_gsi(r#""230":"2","240":"51","250":"10""#), None);
+        assert_eq!(xbox_gsi(r#""240":"51","250":"1""#), None);
+        assert_eq!(xbox_gsi(r#"{"OR":"BT","KVP":{"230":"2","240":"51","250":"1"}}"#), None);
+        assert_eq!(xbox_gsi(r#""230":"2","240":"51"}}{"UP":"GSI","KVP":{"250":"1"}}"#), None);
+    }
+
+    #[test]
+    fn xbox_swarm_only_accepts_a_complete_status_reply() {
+        let line = br#"20261209_22:05:25:553 parse_coapResource data::{"OR":"GSI","KVP":{"230":"2","240":"57","250":"1"}}"#;
+        assert_eq!(swarm_reply(line), Some((57, true)));
+        assert_eq!(swarm_reply(&line[..line.len() - 2]), None);
+        assert_eq!(swarm_reply(br#"time parse_coapResource data::{"UP":"GSI","KVP":{"230":"2","240":"56","250":"0"}}"#), None);
+        assert_eq!(swarm_reply(br#"time parse_coapResource data::{"OR":"BT","KVP":{"230":"2","240":"56","250":"0"}}"#), None);
+    }
 
     #[test]
     fn pro2_asks() {
