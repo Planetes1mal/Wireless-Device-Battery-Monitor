@@ -31,6 +31,22 @@ pub fn autostart_enabled(name: &str, exe: &std::path::Path) -> bool {
     run_entry_enabled(exe, &command, approval.as_deref())
 }
 
+/// Windows' per-program compatibility settings (the exe's Properties > Compatibility tab).
+pub const COMPAT_LAYERS_KEY: &str = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
+
+/// Whether `exe` is set to "Run this program as an administrator" (for this user or all users).
+/// Windows does not start such a program at sign-in, because the UAC prompt cannot show there, so
+/// its autostart entry silently does nothing.
+pub fn marked_run_as_admin(exe: &std::path::Path) -> bool {
+    let path = exe.to_string_lossy();
+    [HKCU, HKLM].into_iter().any(|hive| open(hive, COMPAT_LAYERS_KEY, false).and_then(|k| k.get(&path)).is_some_and(|layers| layers_run_as_admin(&layers)))
+}
+
+/// A compatibility layers value such as "~ RUNASADMIN WIN8RTM" asks for elevation.
+fn layers_run_as_admin(layers: &str) -> bool {
+    layers.split_whitespace().any(|t| t.eq_ignore_ascii_case("RUNASADMIN"))
+}
+
 fn run_entry_enabled(exe: &std::path::Path, command: &str, approval: Option<&[u8]>) -> bool {
     if matches!(approval.and_then(|a| a.first()), Some(3 | 7)) {
         return false;
@@ -612,6 +628,15 @@ mod registry_tests {
         }
         assert!(!run_entry_enabled(exe, r"C:\Apps\BatteryHub Taskbar\BatteryHub.exe.old", None));
         assert!(!run_entry_enabled(exe, r#"other.exe "c:\apps\BatteryHub Taskbar\BatteryHub.exe""#, None));
+    }
+
+    #[test]
+    fn run_as_admin_layer_is_found_among_other_layers() {
+        assert!(layers_run_as_admin("~ RUNASADMIN"));
+        assert!(layers_run_as_admin("~ HIGHDPIAWARE runasadmin WIN8RTM"));
+        assert!(!layers_run_as_admin("~ HIGHDPIAWARE"));
+        assert!(!layers_run_as_admin("~ RUNASINVOKER"));
+        assert!(!layers_run_as_admin(""));
     }
 
     #[test]
