@@ -366,6 +366,9 @@ const ID_LEVEL_COLORS: usize = 218;
 /// "PlayStation battery over Bluetooth": off unless chosen (drivers/playstation.rs, #906).
 const ID_PS_BLUETOOTH: usize = 219;
 const ID_SOUND_TOGGLE: usize = 220;
+const ID_NOTIFY_FULL: usize = 280;
+/// "Disconnect idle controllers": menu ids from here on, one per `idle_pads::CHOICES`.
+const ID_IDLE_PADS_FIRST: usize = 281;
 const ID_SOUND_IMPORT: usize = 221;
 const ID_SOUND_TEST: usize = 222;
 const ID_SOUND_RESET: usize = 223;
@@ -845,6 +848,9 @@ struct App {
     /// Notification latch and the devices waiting for the shared tray notification icon.
     low_battery: alerts::Notifications,
     low_queue: VecDeque<String>,
+    full_alerts: alerts::FullAlerts,
+    full_queue: VecDeque<String>,
+    notify_full: bool,
     vibrations: alerts::Vibrations,
     voice_alerts: alerts::VoiceAlerts,
     voice_enabled: bool,
@@ -7084,6 +7090,9 @@ impl App {
                 if self.voice_enabled && self.voice_alerts.observe(&s).is_some() {
                     alerts::play_low_battery_sound(&voice_data_dir());
                 }
+                if self.full_alerts.check(&s) && self.notify_full {
+                    self.full_queue.push_back(s.key.clone());
+                }
                 self.vibrations.read(&s, prefs, now);
             }
             self.devices.insert(s.key.clone(), Tracked { status: s, seen: now, reported });
@@ -7597,6 +7606,34 @@ impl App {
             }
             self.low_battery.forget(&key);
         }
+        while self.notify_icon.is_none() {
+            let Some(key) = self.full_queue.pop_front() else { break };
+            let Some(name) = self.devices.get(&key).map(|t| t.status.name.clone()) else { continue };
+            self.notify_charged(&name);
+        }
+    }
+
+    /// The same kind of notification for a device that has finished charging.
+    fn notify_charged(&mut self, name: &str) {
+        let size = unsafe { windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, windows::Win32::UI::HiDpi::GetDpiForSystem()) };
+        let Some(icon) = ui::number_icon("100", ui::low_color(self.light), 100, size, self.light) else { return };
+        let mut d = self.notification_data();
+        d.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_INFO;
+        d.uCallbackMessage = WM_TRAY;
+        d.hIcon = icon;
+        d.dwInfoFlags = NIIF_INFO;
+        let title = trf("{name} is fully charged", &[("name", name)]);
+        ui::fill_wide(&mut d.szTip, &title);
+        ui::fill_wide(&mut d.szInfoTitle, &title);
+        ui::fill_wide(&mut d.szInfo, &tr("You can unplug it."));
+        unsafe {
+            if !Shell_NotifyIconW(NIM_ADD, &d).as_bool() {
+                let _ = DestroyIcon(icon);
+                return;
+            }
+            self.notify_icon = Some(icon);
+            SetTimer(Some(self.main), TIMER_NOTIFY, 60_000, None);
+        }
     }
 
     /// Shows the first overflow hint and remembers it after Windows accepts the notification.
@@ -7891,6 +7928,8 @@ impl App {
         self.text_bold = batteryhub::util::reg_get_dword(SETTINGS_KEY, "TextBold").unwrap_or(0) != 0;
         self.connection_icons = batteryhub::util::reg_get_dword(SETTINGS_KEY, "ConnectionIcons").unwrap_or(0) != 0;
         self.voice_enabled = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LowBatterySound").unwrap_or(0) != 0;
+        self.notify_full = batteryhub::util::reg_get_dword(SETTINGS_KEY, "NotifyFullCharge").unwrap_or(0) != 0;
+        batteryhub::idle_pads::set(idle_pad_minutes());
         self.keep_hours = keep_level_hours();
         settings::ORDER_LOCKED.store(self.lock_order, std::sync::atomic::Ordering::Relaxed);
         self.hide_empty = batteryhub::util::reg_get_dword(SETTINGS_KEY, "HideWhenEmpty").unwrap_or(0) != 0;
@@ -7952,6 +7991,10 @@ fn auto_check(main: HWND) {
         let exe = std::env::current_exe().ok()?;
         std::process::Command::new(exe).arg("--update-check").status().ok()?.code()
     });
+}
+
+fn idle_pad_minutes() -> u32 {
+    batteryhub::util::reg_get_dword(SETTINGS_KEY, "IdlePadMinutes").unwrap_or(0)
 }
 
 /// Asks for administrator rights for the processor temperature (see `cpuhelper.rs`); it is switched
@@ -9023,11 +9066,12 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
         ID_BACKGROUND | ID_COMPACT | ID_SHOW_EMPTY | ID_LOCK_ORDER | ID_CHARGE_ANIM
         | ID_RING | ID_CONNECTION_ICONS | ID_LEVEL_COLORS | ID_GREY_CARD | ID_SHOW_BAR | ID_SHOW_PERCENT
         | ID_CAPTIONS | ID_TEXT_BOLD | ID_AUTOSTART | ID_ON_CHANGE | ID_PAUSE_IN_GAMES | ID_MOUSE_DPI
-        | ID_SOUND_TOGGLE | ID_SOUND_RESET | ID_TEMPERATURE_CELSIUS | ID_TEMPERATURE_FAHRENHEIT | ID_TEMPERATURE_TEXT => Update,
+        | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_SOUND_RESET | ID_TEMPERATURE_CELSIUS | ID_TEMPERATURE_FAHRENHEIT | ID_TEMPERATURE_TEXT => Update,
         id if (ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len()).contains(&id)
             || (ID_INTERVAL_BASE..ID_INTERVAL_BASE + INTERVALS.len()).contains(&id)
             || (ID_KEEP_LEVEL_BASE..ID_KEEP_LEVEL_BASE + KEEP_LEVEL_HOURS.len()).contains(&id)
-            || (ID_HOT_FIRST..ID_HOT_FIRST + HOT_CHOICES.len()).contains(&id) => Update,
+            || (ID_HOT_FIRST..ID_HOT_FIRST + HOT_CHOICES.len()).contains(&id)
+            || (ID_IDLE_PADS_FIRST..ID_IDLE_PADS_FIRST + batteryhub::idle_pads::CHOICES.len()).contains(&id) => Update,
         ID_MIRRORING | ID_PS_BLUETOOTH | ID_SYSTEM_STATS | ID_GPU_TEMPERATURE | ID_NETWORK_SPEED
         | ID_POSITION_LEFT | ID_POSITION_RIGHT | ID_SIDE_LEFT | ID_SIDE_RIGHT | ID_SIDE_ICONS | ID_SIDE_BEFORE
         | ID_HEIGHT_UP | ID_HEIGHT_DOWN | ID_LANG_AUTO => Restore,
@@ -9446,6 +9490,22 @@ unsafe fn show_menu_once(
                     let n = GetMenuItemCount(Some(settings_menu));
                     let _ = AppendMenuW(settings_menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Low-battery sound")));
                     icons.set(settings_menu, n as u32, true, ui::glyph::BELL);
+                }
+                let notify_full = with_app(|a| a.notify_full).unwrap_or_default();
+                let _ = AppendMenuW(settings_menu, MF_STRING | check(notify_full), ID_NOTIFY_FULL, &windows::core::HSTRING::from(tr("Notify when fully charged")));
+                if let Ok(sub) = CreatePopupMenu() {
+                    let chosen = idle_pad_minutes();
+                    for (n, minutes) in batteryhub::idle_pads::CHOICES.into_iter().enumerate() {
+                        let label = match minutes {
+                            0 => tr("Never"),
+                            10 => tr("10 minutes"),
+                            30 => tr("30 minutes"),
+                            60 => tr("1 hour"),
+                            _ => tr("15 minutes"),
+                        };
+                        let _ = AppendMenuW(sub, MF_STRING | check(minutes == chosen), ID_IDLE_PADS_FIRST + n, &windows::core::HSTRING::from(label));
+                    }
+                    let _ = AppendMenuW(settings_menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Disconnect idle Bluetooth controllers")));
                 }
                 let _ = AppendMenuW(settings_menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
                 settings::append_device_profiles(settings_menu, SETTINGS_KEY, icons);
@@ -9871,6 +9931,18 @@ unsafe fn show_menu_once(
                 ID_PS_BLUETOOTH => {
                     save_dword(batteryhub::drivers::playstation::BT_FULL_VALUE, !ps_bluetooth() as u32);
                     with_app(|a| a.start_poll());
+                }
+                ID_NOTIFY_FULL => {
+                    with_app(|a| {
+                        a.notify_full = !a.notify_full;
+                        a.full_queue.clear();
+                        save_dword("NotifyFullCharge", a.notify_full as u32);
+                    });
+                }
+                id if (ID_IDLE_PADS_FIRST..ID_IDLE_PADS_FIRST + batteryhub::idle_pads::CHOICES.len()).contains(&id) => {
+                    let minutes = batteryhub::idle_pads::CHOICES[id - ID_IDLE_PADS_FIRST];
+                    save_dword("IdlePadMinutes", minutes);
+                    batteryhub::idle_pads::set(minutes);
                 }
                 ID_SOUND_TOGGLE => {
                     let on = with_app(|a| {

@@ -25,7 +25,9 @@ const RECEIVER: u16 = 0x10C6;
 /// The pads that answer the vendor status request on FF7A:0001: the Nova 2 on 1098, and
 /// the Nova Vision receiver on 10BD (captured on hardware; the same dongle enumerates as
 /// 2106 while no pad is linked).
-const STATUS_PADS: [u16; 2] = [0x1098, 0x10BD];
+const STATUS_PADS: [u16; 7] = [0x1098, 0x10BD, 0x100F, 0x1040, 0x1141, 0x105A, 0x10BE];
+/// Of those, the ones whose level byte has the charging flag in bit 7 (the original's gamesir.cpp).
+const BIT7_PADS: [u16; 3] = [0x1141, 0x105A, 0x10BE];
 /// The Cyclone 2 on its cable or dock; the idle G7 dongle shares the id, so the product name must
 /// say Cyclone (HaloBattery, providers/gamesir.py, its issue #221).
 const CYCLONE_CHARGING: u16 = 0x0575;
@@ -99,6 +101,12 @@ fn status_reply(r: &[u8]) -> Option<(i32, bool)> {
     }
 }
 
+fn bit7_reply(r: &[u8]) -> Option<(i32, bool)> {
+    let level = *r.get(18)?;
+    let masked = [&r[..18], &[level & 0x7F]].concat();
+    status_reply(&masked).map(|(percent, _)| (percent, level & 0x80 != 0))
+}
+
 fn poll_status_pad(ctx: &mut PollContext, pid: u16) {
     if ctx.is_claimed(VID, pid) {
         return;
@@ -106,7 +114,7 @@ fn poll_status_pad(ctx: &mut PollContext, pid: u16) {
     let colls = ctx.find(VID, pid, |c| c.page() == 0xFF7A && c.usage() == 0x0001 && c.in_len() == 65 && c.out_len() == 65);
     let Some(d) = colls.first().and_then(HidDev::open) else { return };
     // No answer: the pad is left to XInput.
-    let Some((percent, charging)) = d.ask(&[0x00, 0x01, 0x01], 600, status_reply) else { return };
+    let Some((percent, charging)) = d.ask(&[0x00, 0x01, 0x01], 600, if BIT7_PADS.contains(&pid) { bit7_reply } else { status_reply }) else { return };
     let status = DeviceStatus {
         key: format!("gamesir:{pid:04X}"),
         name: "GameSir controller".into(),
@@ -196,6 +204,8 @@ mod tests {
         let mut echo = [0u8; 64];
         echo[..2].copy_from_slice(&[0x01, 0x01]);
         assert_eq!(status_reply(&echo), None);
+        r[18] = 0x80 | 55;
+        assert_eq!(bit7_reply(&r), Some((55, true)));
         r[0] = 0xF4; // the streamed status frame
         assert_eq!(status_reply(&r), None);
     }

@@ -139,6 +139,28 @@ impl Notifications {
     }
 }
 
+/// One notification when a device seen charging becomes full; one that is merely found at 100%
+/// says nothing.
+#[derive(Default)]
+pub struct FullAlerts(HashSet<String>);
+
+impl FullAlerts {
+    pub fn check(&mut self, device: &DeviceStatus) -> bool {
+        if !device.connected || device.asleep {
+            return false;
+        }
+        if device.is_full() {
+            return self.0.remove(&device.key);
+        }
+        if device.charging {
+            self.0.insert(device.key.clone());
+        } else {
+            self.0.remove(&device.key);
+        }
+        false
+    }
+}
+
 /// Two-stage low-battery sound alert (20% and 10%) with hysteresis (>25% and >15%).
 #[derive(Default)]
 pub struct VoiceAlerts {
@@ -582,6 +604,19 @@ impl Drop for Vibrations {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn full_is_announced_once_after_charging() {
+        let mut full = super::FullAlerts::default();
+        let mut d = crate::device::DeviceStatus { key: "k".into(), percent: 100, connected: true, ..Default::default() };
+        d.charging = true;
+        assert!(!full.check(&d)); // found at 100%
+        d.percent = 90;
+        assert!(!full.check(&d));
+        d.percent = 100;
+        assert!(full.check(&d));
+        assert!(!full.check(&d));
+    }
+
     use super::*;
     use crate::device::DeviceKind;
 

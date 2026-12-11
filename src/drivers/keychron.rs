@@ -239,6 +239,7 @@ fn poll_8k(ctx: &mut PollContext) {
     for (vid, pid, name, via) in [
         (VID, 0xD048u16, "Keychron M5", "USB cable"),
         (VID, 0xD028, "Keychron Ultra-Link 8K", "2.4 GHz receiver"),
+        (VID, 0xD062, "Keychron BM25", "USB cable"),
         (VID, 0xD029, "Keychron mouse", "2.4 GHz receiver"),
         (VID, 0xD026, "Keychron mouse", "2.4 GHz receiver"),
         // The TurboLink 8K receiver and the G6 HE 8K on its cable, with the same collection (the

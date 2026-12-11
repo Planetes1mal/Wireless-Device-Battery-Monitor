@@ -114,6 +114,7 @@ pub mod machenike;
 pub mod mad_g;
 pub mod maono;
 pub mod marshall;
+pub mod more_devices;
 pub mod mchose;
 pub mod mchose_a5;
 pub mod mchose_g3;

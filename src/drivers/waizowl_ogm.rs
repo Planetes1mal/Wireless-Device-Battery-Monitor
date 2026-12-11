@@ -34,10 +34,11 @@ struct Mode {
     via: &'static str,
 }
 
-const MODES: [Mode; 3] = [
+const MODES: [Mode; 4] = [
     Mode { vid: 0x1915, pid: 0x0728, cmd: [0x41, 0x00, 0x81, 0x01], name: "WAIZOWL OGM mouse", via: "2.4 GHz receiver" },
     Mode { vid: 0x1915, pid: 0x07A0, cmd: [0x01, 0x00, 0x81, 0x01], name: "WAIZOWL OGM mouse", via: "USB cable" },
     Mode { vid: 0x3434, pid: 0xD038, cmd: [0x41, 0x00, 0x81, 0x01], name: "Keychron M3 4K", via: "2.4 GHz receiver" },
+    Mode { vid: 0x1915, pid: 0x0727, cmd: [0x41, 0x00, 0x81, 0x01], name: "WAIZOWL OGM Wireless", via: "2.4 GHz receiver" },
 ];
 
 /// The 64-byte payload for `cmd`, preceded by the report ID 0 that Windows needs.

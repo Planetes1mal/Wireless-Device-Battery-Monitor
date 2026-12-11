@@ -27,6 +27,9 @@ fn model(pid: u16) -> Option<&'static str> {
         0xA880 => "WLmouse Beast X Max",
         0xA856 => "WLmouse Beast X V2",
         0xA860 => "WLmouse Beast G",
+        0xA870 => "WLmouse Beast X Pro",
+        0xA878 => "WLmouse Sword X 8K",
+        0xA883 => "WLmouse Beast X 8K",
         _ => return None,
     })
 }
@@ -61,6 +64,11 @@ fn receiver_of(pid: u16) -> Option<u16> {
         0xA886 => Some(0xA885),
         // Beast G: WL MOUSE HUB's device list, as recorded by the original C++ BatteryHub.
         0xA861 => Some(0xA860),
+        // The original's other cable and receiver pairs.
+        0xA869 => Some(0xA868),
+        0xA871 => Some(0xA870),
+        0xA879 => Some(0xA878),
+        0xA884 => Some(0xA883),
         _ => None,
     }
 }

@@ -172,7 +172,7 @@ fn read_frames(d: &HidDev) -> Option<((i32, u8), u8)> {
 
 pub fn poll(ctx: &mut PollContext) {
     for (vid, pid) in ctx.products(VID) {
-        if pid != RECEIVER && pid != RECEIVER_8K && pid != CABLE_NOVA {
+        if pid != RECEIVER && pid != RECEIVER_8K && pid != CABLE_NOVA && pid != 0xFA61 {
             continue;
         }
         // The battery collection: page 000A (or a vendor page) with a 5-byte input report.

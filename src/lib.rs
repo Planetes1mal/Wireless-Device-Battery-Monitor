@@ -14,6 +14,7 @@ pub mod dpi_inline;
 pub mod drivers;
 pub mod gui;
 pub mod hid;
+pub mod idle_pads;
 pub mod history;
 pub mod i18n;
 pub mod install;

@@ -15,7 +15,8 @@ const VID: u16 = 0x0ECB;
 const LINK: u8 = 0x68;
 const BATTERY: u8 = 0x49;
 /// (pid, interface, usage page or 0 for any, name)
-const MODELS: [(u16, i32, u16, &str); 4] = [
+const MODELS: [(u16, i32, u16, &str); 5] = [
+    (0x2088, 5, 0, "JBL Quantum 910 Wireless"),
     (0x206B, 3, 0x0001, "JBL Quantum 350 Wireless"),
     (0x205C, 5, 0, "JBL Quantum 610 Wireless"),
     (0x2115, 5, 0x0001, "JBL Quantum 360 Wireless"),

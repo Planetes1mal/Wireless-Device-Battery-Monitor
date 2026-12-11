@@ -596,6 +596,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     drivers::kraken_v3pro::poll(&mut ctx);
     drivers::razer::poll(&mut ctx);
     drivers::roccat::poll(&mut ctx);
+    drivers::more_devices::poll(&mut ctx);
     drivers::fnatic::poll(&mut ctx);
     drivers::attackshark::poll(&mut ctx);
     drivers::blackshark::poll(&mut ctx);
@@ -858,6 +859,7 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     drivers::kraken_v3pro::poll(&mut ctx);
     drivers::razer::poll(&mut ctx);
     drivers::roccat::poll(&mut ctx);
+    drivers::more_devices::poll(&mut ctx);
     drivers::fnatic::poll(&mut ctx);
     drivers::attackshark::poll(&mut ctx);
     drivers::blackshark::poll(&mut ctx);

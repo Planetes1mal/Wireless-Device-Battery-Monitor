@@ -18,7 +18,8 @@ use crate::device::{DeviceKind, DeviceStatus, PollContext};
 use crate::hid::HidDev;
 
 const VID: u16 = 0x3837;
-const MODELS: [(u16, &str, &str); 3] = [
+const MODELS: [(u16, &str, &str); 4] = [
+    (0x6009, "mchose:v9turbo6009", "MCHOSE V9 Turbo Headset"),
     (0x6045, "mchose:x9", "MCHOSE X9"),
     (0x600A, "mchose:v9turbo", "MCHOSE V9 Turbo+"),
     (0x600D, "mchose:v9turbo600d", "MCHOSE V9 Turbo"),

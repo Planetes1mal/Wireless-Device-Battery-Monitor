@@ -170,6 +170,8 @@ Left click does nothing (on purpose: the strip stays out of the way). **Right cl
 | *Widget* ▸ *Charging animation* | **Off** by default. A green light passes over every charging device |
 | *Widget* ▸ *Colour by level (green, yellow, red)* | **Off** by default. The percentage and the ring's arc in the colour of the level: red at or below the device's warning level, yellow up to twice it, green above (default warning 15%: 0–15 / 16–30 / 31–100%). The icon keeps its colour, the bolt and the ring on power stay green / blue, each bud of earbuds on its own; CPU / GPU / RAM are not coloured. With *Mirror other widgets* off, each monitor's widget has its own setting |
 | *Widget* ▸ *Temperature* ▸ | Switch *CPU temperature* and *GPU temperature* on or off separately. *Show the temperature beside the ring* (**on**; ring style only) and *Turn red from* 60 to 90 °C or never (**80 °C**). **°C** (default) or **°F** applies to the taskbar and the hover cards on every monitor |
+| *Notify when fully charged* | One notification when a device seen charging becomes full (off by default) |
+| *Disconnect idle Bluetooth controllers* ▸ | Drops the Bluetooth link of a gamepad with no button, stick or trigger input for 10, 15, 30 or 60 minutes (off by default); the pairing stays |
 | *Settings* ▸ *Refresh battery every* ▸ | **1 minute** / 5 / 10 / 30 minutes / 1 hour |
 | *Settings* ▸ *Refresh when a device connects or disconnects* | **On** by default; see below |
 | *Settings* ▸ *Pause battery reads while a game is full screen* | **Off** by default. When on, no reads while a full-screen or borderless full-screen program has the focus (they make some games stutter), one read as soon as it no longer does; low-battery alerts wait until then; *Refresh* in the menu still reads at once (#1036) |
@@ -525,6 +527,14 @@ If the slots are hidden, separated, or too narrow for the strip, BatteryHub uses
 | Pulsar PRO Dongle, ZYWOO The Chosen X | `3710:5405`, `3710:7401` (as read by the original C++ BatteryHub 1.1.1; not tried on hardware here) |
 | MCHOSE K87 V3 | `3837:1015` (as read by the original C++ BatteryHub 1.1.1; not tried on hardware here) |
 | VGN V98 Pro V3, V87 V2, N75 V2, V108 | `258A:024F` / `258A:027F` / `258A:027B`, `391D:2A01` / `391D:2A02` (as read by the original C++ BatteryHub 1.1.1; not tried on hardware here) |
+| Solakaka | SM809 Pro on its receiver (`04F3:026F`) or cable (`04F3:026E`) | The level the mouse pushes; ported from the original C++ BatteryHub, untested here |
+| Glorious | Model I 2 Wireless (`093A:821D`, cable `093A:821A`) | The level the receiver pushes; ported, untested here |
+| MSI | Clutch GM41 Lightweight Wireless (`0DB0:0D4C`, cable `0DB0:0D4B`) | Approximate level from the mouse's own reports while it moves; ported, untested here |
+| I-CHIP | Wireless keyboards on the `056D:C077` dongle (Yunzii B87, MageGee Light87) | One battery query; ported, untested here |
+| 8BitDo | Retro 87 keyboard (`2DC8:2028` cable, `2DC8:202E` receiver), Pro 3 (`2DC8:6009`) | Vendor query / gamepad report; ported, untested here |
+| ROCCAT | Kone XP Air (`1E7D:2CB6`, cable `1E7D:2CB2`) | Vendor battery report; ported, untested here |
+| GameSir | Cyclone 3 and N3S (`3537:10ED`, `10EF`, `10E8`, `10E9`), Nova Vision cable (`3537:1141`), T3XS (`3537:105A`, `10BE`), Nova (`3537:100F`, `1040`) | Vendor status request; ported, untested here |
+| More from the original | CHERRY MX-LP 2.1 (`046A:01B7`, `01B2`), ATK V100 (`373B:305F`), JBL Quantum 910 (`0ECB:2088`), MCHOSE V9 Turbo Headset (`3837:6009`), WAIZOWL OGM (`1915:0727`), Keychron BM25 (`3434:D062`), Xenta mouse (`1D57:FA61`) | Added to the existing drivers; untested here |
 | Phones with Microsoft Phone Link | The level and charging state from Phone Link's own card, for a connected Bluetooth phone (any Windows language; charging is shown only on Simplified Chinese and English Windows); contributed by [whytomato](https://github.com/whytomato) in [#864](../../pull/864) |
 | Xbox Wireless Headset | Over the Xbox Wireless Adapter (`045E:02E6` / `045E:02FE`), from Windows' own GameInput, or else the coarse level (low / medium / full) from the headset's status message on Windows' GIP interface (`\.\XboxGIP`; message layout as in the [xone](https://github.com/medusalix/xone) Linux driver, matched to a capture); not tried on a headset here, [#721](../../issues/721) |
 | ASTRO A50 Gen 3 / Gen 4 (Xbox), A20 | `9886:002D` / `9886:002A`, `9886:0015` / `9886:0014` / `9886:0018` / `9886:001D` / `9886:0026`, `9886:0037` / `9886:0038` / `9886:0039` / `9886:0043` / `9886:0044` / `9886:0045` (as read by the original C++ BatteryHub 1.1.1; not tried on hardware here) |

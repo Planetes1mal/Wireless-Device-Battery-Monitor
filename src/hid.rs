@@ -359,6 +359,10 @@ impl HidDev {
     }
 
     /// Discards queued input reports.
+    pub(crate) fn handle(&self) -> HANDLE {
+        self.h
+    }
+
     pub fn flush(&self) {
         unsafe {
             let _ = HidD_FlushQueue(self.h);

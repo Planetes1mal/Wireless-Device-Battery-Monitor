@@ -37,7 +37,8 @@ pub fn parse(r: &[u8]) -> Option<i32> {
 /// 3-mode (202F / 202E) and Ultimate 2C (301B / 301A / 310A, #686, #745). Layout from SDL
 /// (src/joystick/hidapi/SDL_hidapi_8bitdo.c), as read by the original C++ BatteryHub. Only listened
 /// to; in X-input mode the pad sends no such report.
-const DINPUT: [(u16, &str); 6] = [
+const DINPUT: [(u16, &str); 7] = [
+    (0x6009, "8BitDo Pro 3"),
     (0x6012, "8BitDo Ultimate 2"),
     (0x202F, "8BitDo Ultimate 3-mode"),
     (0x202E, "8BitDo Ultimate 3-mode"),
@@ -65,7 +66,14 @@ fn poll_dinput(ctx: &mut PollContext) {
         }
         let colls = ctx.find(VID, pid, |c| c.page() == 0x01 && matches!(c.usage(), 0x04 | 0x05) && c.in_len() >= 15);
         let reading = colls.iter().find_map(|c| {
-            let d = HidDev::open_read_only(c)?;
+            // The Pro 3 sends its level only after feature report 06 was read (SDL does the same).
+            let d = if pid == 0x6009 {
+                let d = HidDev::open(c)?;
+                d.get_feature(0x06);
+                d
+            } else {
+                HidDev::open_read_only(c)?
+            };
             let end = Deadline::in_ms(DINPUT_MS);
             while !end.passed() {
                 if let Some(v) = parse_dinput(&d.read(end.left_ms())?, pid) {

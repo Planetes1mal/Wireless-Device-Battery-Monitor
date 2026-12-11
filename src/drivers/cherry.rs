@@ -53,6 +53,16 @@ fn status(key: &str, name: &str, pid: u16, via: &str) -> DeviceStatus {
 }
 
 pub fn poll(ctx: &mut PollContext) {
+    // MX-LP 2.1 Compact Wireless: the same query on its cable and dongle (the original's cherry.cpp).
+    for (pid, via) in [(0x01B2, "USB cable"), (0x01B7, "2.4 GHz receiver")] {
+        if ctx.is_claimed(VID, pid) || ctx.out.iter().any(|o| o.key == "cherry:mxlp21") {
+            continue;
+        }
+        if let Some(Some((percent, charging))) = read(ctx, pid) {
+            let s = DeviceStatus { percent, charging, ..status("cherry:mxlp21", "CHERRY MX-LP 2.1 Compact Wireless", pid, via) };
+            ctx.add(s, VID, pid);
+        }
+    }
     for (pid, via) in PIDS {
         if ctx.is_claimed(VID, pid) {
             continue;
