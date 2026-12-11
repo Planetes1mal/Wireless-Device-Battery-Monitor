@@ -525,3 +525,4 @@ Devices = Devices
 Move together = Move together
 Unlink all = Unlink all
 Icons = Icons
+Show a test reminder = Show a test reminder

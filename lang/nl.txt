@@ -524,3 +524,4 @@ Devices = Apparaten
 Move together = Samen verplaatsen
 Unlink all = Alles ontkoppelen
 Icons = Pictogrammen
+Show a test reminder = Testherinnering tonen

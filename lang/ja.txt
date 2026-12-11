@@ -524,3 +524,4 @@ Devices = デバイス
 Move together = まとめて移動
 Unlink all = すべて解除
 Icons = アイコン
+Show a test reminder = テスト通知を表示

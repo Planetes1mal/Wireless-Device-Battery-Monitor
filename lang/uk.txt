@@ -524,3 +524,4 @@ Devices = Пристрої
 Move together = Переміщати разом
 Unlink all = Роз’єднати все
 Icons = Значки
+Show a test reminder = Показати пробне нагадування

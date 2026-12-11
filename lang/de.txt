@@ -524,3 +524,4 @@ Devices = Geräte
 Move together = Gemeinsam verschieben
 Unlink all = Alle trennen
 Icons = Symbole
+Show a test reminder = Test-Erinnerung anzeigen

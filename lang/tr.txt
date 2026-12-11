@@ -524,3 +524,4 @@ Devices = Cihazlar
 Move together = Birlikte taşı
 Unlink all = Tümünü ayır
 Icons = Simgeler
+Show a test reminder = Deneme hatırlatıcısı göster

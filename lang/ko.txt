@@ -524,3 +524,4 @@ Devices = 장치
 Move together = 함께 이동
 Unlink all = 모두 연결 해제
 Icons = 아이콘
+Show a test reminder = 테스트 알림 보기

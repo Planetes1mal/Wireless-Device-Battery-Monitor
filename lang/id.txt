@@ -524,3 +524,4 @@ Devices = Perangkat
 Move together = Pindahkan bersama
 Unlink all = Lepas semua tautan
 Icons = Ikon
+Show a test reminder = Tampilkan pengingat uji

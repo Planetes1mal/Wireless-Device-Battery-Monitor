@@ -524,3 +524,4 @@ Devices = 设备
 Move together = 一起移动
 Unlink all = 全部解除
 Icons = 图标
+Show a test reminder = 显示测试提醒

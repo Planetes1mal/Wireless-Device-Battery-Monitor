@@ -524,3 +524,4 @@ Devices = Thiết bị
 Move together = Di chuyển cùng nhau
 Unlink all = Bỏ liên kết tất cả
 Icons = Biểu tượng
+Show a test reminder = Hiện lời nhắc thử

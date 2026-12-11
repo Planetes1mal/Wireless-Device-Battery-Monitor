@@ -524,3 +524,4 @@ Devices = Enheter
 Move together = Flytta tillsammans
 Unlink all = Koppla isär alla
 Icons = Ikoner
+Show a test reminder = Visa en testpåminnelse

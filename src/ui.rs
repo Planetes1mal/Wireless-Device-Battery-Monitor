@@ -393,6 +393,7 @@ pub mod glyph {
     pub const PICTURE: char = '\u{E91B}';
     pub const SHRINK: char = '\u{E73F}';
     pub const CHIP: char = '\u{E950}';
+    pub const SHIELD: char = '\u{EA18}';
     pub const TRAY: char = '\u{E90E}';
     pub const NO_BATTERY: char = '\u{E996}';
     pub const USB: char = '\u{E88E}';

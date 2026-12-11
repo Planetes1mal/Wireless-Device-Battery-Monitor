@@ -524,3 +524,4 @@ Devices = อุปกรณ์
 Move together = ย้ายพร้อมกัน
 Unlink all = ยกเลิกการเชื่อมทั้งหมด
 Icons = ไอคอน
+Show a test reminder = แสดงการเตือนทดสอบ

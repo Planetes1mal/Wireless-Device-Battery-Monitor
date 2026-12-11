@@ -524,3 +524,4 @@ Devices = Zařízení
 Move together = Přesouvat společně
 Unlink all = Rozpojit vše
 Icons = Ikony
+Show a test reminder = Zobrazit zkušební připomínku

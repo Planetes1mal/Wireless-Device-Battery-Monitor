@@ -524,3 +524,4 @@ Devices = Eszközök
 Move together = Együtt mozgatás
 Unlink all = Összes szétválasztása
 Icons = Ikonok
+Show a test reminder = Próbaemlékeztető megjelenítése

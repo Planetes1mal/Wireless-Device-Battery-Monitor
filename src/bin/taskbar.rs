@@ -378,6 +378,7 @@ const BEDTIME_FROM: [u32; 8] = [16, 17, 18, 19, 20, 21, 22, 23];
 const ID_RESET_POSITIONS: usize = 310;
 const ID_BEDTIME_NOT_GAMES: usize = 311;
 const ID_BEDTIME_NOT_VIDEOS: usize = 312;
+const ID_BEDTIME_TEST: usize = 313;
 /// "Move together": one item per widget, in the order of the bits of `LinkedWidgets`.
 const ID_LINK_FIRST: usize = 320;
 const LINK_NAMES: [&str; 5] = [n_("Devices"), n_("CPU"), n_("RAM"), n_("GPU"), n_("Network")];
@@ -8013,6 +8014,23 @@ impl App {
         self.notify_info(percent, &title, &trf("{percent}% left.", &[("percent", &percent.to_string())]));
     }
 
+    /// The evening reminder as it looks, now, about the device with the lowest level.
+    fn test_reminder(&mut self) {
+        let Some((name, percent)) = self
+            .devices
+            .values()
+            .map(|t| &t.status)
+            .filter(|s| !s.is_system() && (0..=100).contains(&s.percent))
+            .min_by_key(|s| s.percent)
+            .map(|s| (s.name.clone(), s.percent))
+        else {
+            return;
+        };
+        self.end_notify();
+        let title = trf("Charge {name} before bed", &[("name", &name)]);
+        self.notify_info(percent, &title, &trf("{percent}% left.", &[("percent", &percent.to_string())]));
+    }
+
     /// The same kind of notification for a device that has finished charging.
     fn notify_charged(&mut self, name: &str) {
         self.notify_info(100, &trf("{name} is fully charged", &[("name", name)]), &tr("You can unplug it."));
@@ -9545,7 +9563,7 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
         ID_BACKGROUND | ID_COMPACT | ID_SHOW_EMPTY | ID_LOCK_ORDER | ID_CHARGE_ANIM
         | ID_RING | ID_CONNECTION_ICONS | ID_LEVEL_COLORS | ID_GREY_CARD | ID_SHOW_BAR | ID_SHOW_PERCENT
         | ID_CAPTIONS | ID_TEXT_BOLD | ID_AUTOSTART | ID_ON_CHANGE | ID_PAUSE_IN_GAMES | ID_MOUSE_DPI
-        | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_BEDTIME | ID_BEDTIME_NOT_GAMES | ID_BEDTIME_NOT_VIDEOS | ID_UNLINK_ALL | ID_SOUND_RESET | ID_TEMPERATURE_CELSIUS | ID_TEMPERATURE_FAHRENHEIT | ID_TEMPERATURE_TEXT => Update,
+        | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_SOUND_TEST | ID_BEDTIME | ID_BEDTIME_TEST | ID_BEDTIME_NOT_GAMES | ID_BEDTIME_NOT_VIDEOS | ID_UNLINK_ALL | ID_SOUND_RESET | ID_TEMPERATURE_CELSIUS | ID_TEMPERATURE_FAHRENHEIT | ID_TEMPERATURE_TEXT => Update,
         id if (ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len()).contains(&id)
             || (ID_INTERVAL_BASE..ID_INTERVAL_BASE + INTERVALS.len()).contains(&id)
             || (ID_KEEP_LEVEL_BASE..ID_KEEP_LEVEL_BASE + KEEP_LEVEL_HOURS.len()).contains(&id)
@@ -9914,15 +9932,21 @@ unsafe fn show_menu_once(
                 icons.set(pc, ID_NETWORK_SPEED as u32, false, ui::glyph::WIFI);
                 if let Ok(sub) = CreatePopupMenu() {
                     ui::MenuIcons::check_or_icon(sub);
-                    for (id, label, on) in [
-                        (ID_CPU_TEMPERATURE, CPU_TEMPERATURE_LABEL, look.sources.cpu_temp),
-                        (ID_GPU_TEMPERATURE, GPU_TEMPERATURE_LABEL, look.sources.gpu_temp),
+                    // With nothing to read the processor from, the one way to switch it on is
+                    // the item that asks for administrator rights; one already on can be unticked.
+                    let cpu_readable = batteryhub::cpuhelper::ready() || batteryhub::cputemp::read().is_some();
+                    for (id, label, on, shown) in [
+                        (ID_CPU_TEMPERATURE, CPU_TEMPERATURE_LABEL, look.sources.cpu_temp, cpu_readable || look.sources.cpu_temp),
+                        (ID_GPU_TEMPERATURE, GPU_TEMPERATURE_LABEL, look.sources.gpu_temp, true),
                     ] {
-                        let _ = AppendMenuW(sub, MF_STRING | check(on), id, &windows::core::HSTRING::from(tr(label)));
-                        icons.set(sub, id as u32, false, ui::glyph::CHIP);
+                        if shown {
+                            let _ = AppendMenuW(sub, MF_STRING | check(on), id, &windows::core::HSTRING::from(tr(label)));
+                            icons.set(sub, id as u32, false, ui::glyph::CHIP);
+                        }
                     }
-                    if !batteryhub::cpuhelper::ready() && batteryhub::cputemp::read().is_none() {
+                    if !cpu_readable {
                         let _ = AppendMenuW(sub, MF_STRING, ID_CPU_ADMIN, &windows::core::HSTRING::from(tr("CPU temperature: allow with administrator rights...")));
+                        icons.set(sub, ID_CPU_ADMIN as u32, false, ui::glyph::SHIELD);
                     }
                     if batteryhub::cpuhelper::installed() {
                         let _ = AppendMenuW(sub, MF_STRING, ID_CPU_REMOVE, &windows::core::HSTRING::from(tr("Remove the CPU temperature driver...")));
@@ -10052,6 +10076,9 @@ unsafe fn show_menu_once(
                             let _ = AppendMenuW(sub, MF_STRING | MF_POPUP, values.0 as usize, &windows::core::HSTRING::from(title));
                         }
                     }
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    let _ = AppendMenuW(sub, MF_STRING, ID_BEDTIME_TEST, &windows::core::HSTRING::from(tr("Show a test reminder")));
+                    icons.set(sub, ID_BEDTIME_TEST as u32, false, ui::glyph::BELL);
                     let n = GetMenuItemCount(Some(notices));
                     let _ = AppendMenuW(notices, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Evening charging reminder")));
                     icons.set(notices, n as u32, true, ui::glyph::BOLT);
@@ -10497,6 +10524,9 @@ unsafe fn show_menu_once(
                 }
                 id if (ID_BEDTIME_FROM_FIRST..ID_BEDTIME_FROM_FIRST + BEDTIME_FROM.len()).contains(&id) => {
                     save_dword("BedtimeFrom", BEDTIME_FROM[id - ID_BEDTIME_FROM_FIRST]);
+                }
+                ID_BEDTIME_TEST => {
+                    with_app(|a| a.test_reminder());
                 }
                 ID_BEDTIME_NOT_GAMES => save_dword("BedtimeNotInGames", !bedtime_quiet("BedtimeNotInGames") as u32),
                 ID_BEDTIME_NOT_VIDEOS => save_dword("BedtimeNotInVideos", !bedtime_quiet("BedtimeNotInVideos") as u32),

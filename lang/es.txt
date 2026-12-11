@@ -524,3 +524,4 @@ Devices = Dispositivos
 Move together = Mover juntos
 Unlink all = Desvincular todo
 Icons = Iconos
+Show a test reminder = Mostrar un recordatorio de prueba

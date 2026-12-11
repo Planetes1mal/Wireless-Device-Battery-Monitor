@@ -524,3 +524,4 @@ Devices = ডিভাইস
 Move together = একসাথে সরান
 Unlink all = সব বিচ্ছিন্ন করুন
 Icons = আইকন
+Show a test reminder = পরীক্ষামূলক অনুস্মারক দেখান

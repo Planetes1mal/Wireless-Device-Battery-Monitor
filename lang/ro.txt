@@ -528,3 +528,4 @@ Devices = Dispozitive
 Move together = Mută împreună
 Unlink all = Deconectează tot
 Icons = Pictograme
+Show a test reminder = Afișează un memento de test
