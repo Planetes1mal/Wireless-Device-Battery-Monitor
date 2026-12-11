@@ -55,7 +55,7 @@ const PADS: [(u16, bool, &str, u8); 17] = [
 ];
 
 pub fn supports(vid: u16, pid: u16) -> bool {
-    vid == VID && (STATUS_PADS.contains(&pid) || PADS.iter().any(|p| p.0 == pid))
+    vid == VID && (STATUS_PADS.contains(&pid) || PADS.iter().any(|p| p.0 == pid) || matches!(pid, 0x10ED | 0x10EF | 0x10E8 | 0x10E9))
 }
 
 fn is_cyclone_product(product: &str) -> bool {

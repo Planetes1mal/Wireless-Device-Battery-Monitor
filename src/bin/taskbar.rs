@@ -9178,40 +9178,95 @@ unsafe fn show_menu_once(
             let others: Vec<(String, String)> =
                 secondary_taskbars().into_iter().take(ID_MONITOR_GONE - ID_MONITOR_FIRST).map(|b| (monitor_id(b), monitor_label(b))).collect();
             let languages = batteryhub::i18n::available();
-            // Widget: how and where the strip looks (#520).
-            if let Ok(widget) = CreatePopupMenu() {
-                ui::MenuIcons::check_or_icon(widget);
+            // How the widget looks.
+            if let Ok(appearance) = CreatePopupMenu() {
+                ui::MenuIcons::check_or_icon(appearance);
+                let (charge_anim, ring, connection_icons, show_bar, show_percent) = (look.charge_anim, look.ring, look.badges, look.show_bar, look.percent());
+                let _ = AppendMenuW(appearance, MF_STRING | check(ring), ID_RING, &windows::core::HSTRING::from(tr("Ring style (icon inside a ring filled to the level)")));
+                icons.set(appearance, ID_RING as u32, false, ui::glyph::RING);
+                let _ = AppendMenuW(appearance, MF_STRING | check(show_bar), ID_SHOW_BAR, &windows::core::HSTRING::from(tr("Show battery bar")));
+                icons.set(appearance, ID_SHOW_BAR as u32, false, ui::glyph::STATISTICS);
+                let _ = AppendMenuW(appearance, MF_STRING | check(show_percent), ID_SHOW_PERCENT, &windows::core::HSTRING::from(tr("Show battery percentage")));
+                icons.set(appearance, ID_SHOW_PERCENT as u32, false, ui::glyph::VIEW);
+                let compact_usable = !look.ring && !look.show_bar && !look.percent_off && !vertical_bar;
                 let _ = AppendMenuW(
-                    widget,
-                    MF_STRING | check(!hide_empty),
-                    ID_SHOW_EMPTY,
-                    &windows::core::HSTRING::from(tr("Show the icon when no device is connected")),
+                    appearance,
+                    MF_STRING | check(compact) | if compact_usable { MF_ENABLED } else { MF_GRAYED },
+                    ID_COMPACT,
+                    &windows::core::HSTRING::from(tr("Icons above percentages (narrower)")),
                 );
-                icons.set(widget, ID_SHOW_EMPTY as u32, false, ui::glyph::NO_BATTERY);
+                icons.set(appearance, ID_COMPACT as u32, false, ui::glyph::SHRINK);
+                if let Ok(sub) = CreatePopupMenu() {
+                    ui::MenuIcons::check_or_icon(sub);
+                    let mut checked = None;
+                    for (idx, (sz, label)) in TEXT_SIZES.iter().enumerate() {
+                        let id = ID_TEXT_SIZE_FIRST + idx;
+                        let _ = AppendMenuW(sub, MF_STRING, id, &windows::core::HSTRING::from(tr(label)));
+                        if *sz == if text_size == 0 { TEXT_SIZE_DEFAULT } else { text_size } {
+                            checked = Some(id as u32);
+                        }
+                    }
+                    if let Some(id) = checked {
+                        let _ = CheckMenuRadioItem(sub, ID_TEXT_SIZE_FIRST as u32, (ID_TEXT_SIZE_FIRST + TEXT_SIZES.len() - 1) as u32, id, MF_BYCOMMAND.0);
+                    }
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    let _ = AppendMenuW(sub, MF_STRING | check(text_bold), ID_TEXT_BOLD, &windows::core::HSTRING::from(tr("Bold percentage text")));
+                    let n = GetMenuItemCount(Some(appearance));
+                    let _ = AppendMenuW(appearance, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Percentage text size")));
+                    icons.set(appearance, n as u32, true, ui::glyph::SETTINGS);
+                }
+                let _ = AppendMenuW(appearance, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                let _ = AppendMenuW(appearance, MF_STRING | check(charge_anim), ID_CHARGE_ANIM, &windows::core::HSTRING::from(tr("Charging animation")));
+                icons.set(appearance, ID_CHARGE_ANIM as u32, false, ui::glyph::BOLT);
+                let _ = AppendMenuW(appearance, MF_STRING | check(look.level_colors), ID_LEVEL_COLORS, &windows::core::HSTRING::from(tr("Colour by level (green, yellow, red)")));
+                icons.set(appearance, ID_LEVEL_COLORS as u32, false, ui::glyph::COLOR);
                 let _ = AppendMenuW(
-                    widget,
-                    MF_STRING | check(icons_mode),
-                    ID_ICONS_MODE,
-                    &windows::core::HSTRING::from(tr("Show as notification-area icons (Windows arranges them)")),
-                );
-                icons.set(widget, ID_ICONS_MODE as u32, false, ui::glyph::TRAY);
-                let _ = AppendMenuW(
-                    widget,
+                    appearance,
                     MF_STRING | check(background),
                     ID_BACKGROUND,
                     &windows::core::HSTRING::from(tr("Background behind taskbar text (for translucent taskbars)")),
                 );
-                icons.set(widget, ID_BACKGROUND as u32, false, ui::glyph::PICTURE);
+                icons.set(appearance, ID_BACKGROUND as u32, false, ui::glyph::PICTURE);
                 let grey_card = batteryhub::util::reg_get_dword(SETTINGS_KEY, "GreyCard").unwrap_or(0) != 0;
                 let _ = AppendMenuW(
-                    widget,
+                    appearance,
                     MF_STRING | check(grey_card),
                     ID_GREY_CARD,
                     &windows::core::HSTRING::from(tr("Grey hover card (instead of the taskbar's colour)")),
                 );
-                icons.set(widget, ID_GREY_CARD as u32, false, ui::glyph::PICTURE);
+                icons.set(appearance, ID_GREY_CARD as u32, false, ui::glyph::PICTURE);
+                let _ = AppendMenuW(appearance, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                let _ = AppendMenuW(appearance, MF_STRING | check(connection_icons), ID_CONNECTION_ICONS, &windows::core::HSTRING::from(tr("Show connection icons")));
+                icons.set(appearance, ID_CONNECTION_ICONS as u32, false, ui::glyph::WIFI);
+                let captions = with_app(|a| !a.captions_off).unwrap_or(true);
+                let _ = AppendMenuW(appearance, MF_STRING | check(captions), ID_CAPTIONS, &windows::core::HSTRING::from(tr("Captions for devices of the same kind")));
+                let _ = AppendMenuW(appearance, MF_STRING | check(batteryhub::drivers::razer::dpi_shown()), ID_MOUSE_DPI, &windows::core::HSTRING::from(tr("Mouse DPI on the hover card (Razer, Logitech)")));
+                icons.set(appearance, ID_MOUSE_DPI as u32, false, ui::glyph::TOUCH);
+                let _ = AppendMenuW(appearance, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                let _ = AppendMenuW(
+                    appearance,
+                    MF_STRING | check(!hide_empty),
+                    ID_SHOW_EMPTY,
+                    &windows::core::HSTRING::from(tr("Show the icon when no device is connected")),
+                );
+                icons.set(appearance, ID_SHOW_EMPTY as u32, false, ui::glyph::NO_BATTERY);
+                let _ = AppendMenuW(
+                    appearance,
+                    MF_STRING | check(icons_mode),
+                    ID_ICONS_MODE,
+                    &windows::core::HSTRING::from(tr("Show as notification-area icons (Windows arranges them)")),
+                );
+                icons.set(appearance, ID_ICONS_MODE as u32, false, ui::glyph::TRAY);
+                let n = GetMenuItemCount(Some(menu));
+                let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, appearance.0 as usize, &windows::core::HSTRING::from(tr("Appearance")));
+                icons.set(menu, n as u32, true, ui::glyph::VIEW);
+            }
+            // Where it is.
+            if let Ok(position) = CreatePopupMenu() {
+                ui::MenuIcons::check_or_icon(position);
                 // Widget position: next to the clock or next to the taskbar icons (horizontal taskbars).
-                if let Ok(sub) = CreatePopupMenu() {
+                {
+                    let sub = position;
                     let _ = AppendMenuW(sub, MF_STRING, ID_SIDE_RIGHT, &windows::core::HSTRING::from(tr("Right")));
                     let left_ok = if vertical_bar { MF_GRAYED } else { MF_ENABLED };
                     let _ = AppendMenuW(sub, MF_STRING | left_ok, ID_SIDE_ICONS, &windows::core::HSTRING::from(tr("Next to the icons")));
@@ -9236,22 +9291,122 @@ unsafe fn show_menu_once(
                             let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED | MF_CHECKED, 0, &windows::core::HSTRING::from(tr("Where you moved it")));
                         }
                     }
-                    let n = GetMenuItemCount(Some(widget));
-                    let _ = AppendMenuW(widget, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Widget position")));
-                    icons.set(widget, n as u32, true, ui::glyph::SETTINGS);
                 }
-                let compact_usable = !look.ring && !look.show_bar && !look.percent_off && !vertical_bar;
-                let _ = AppendMenuW(
-                    widget,
-                    MF_STRING | check(compact) | if compact_usable { MF_ENABLED } else { MF_GRAYED },
-                    ID_COMPACT,
-                    &windows::core::HSTRING::from(tr("Icons above percentages (narrower)")),
-                );
-                icons.set(widget, ID_COMPACT as u32, false, ui::glyph::SHRINK);
-                let _ = AppendMenuW(widget, MF_STRING | check(look.sources.loads), ID_SYSTEM_STATS, &windows::core::HSTRING::from(tr("Show CPU, GPU and RAM")));
-                icons.set(widget, ID_SYSTEM_STATS as u32, false, ui::glyph::CHIP);
-                let _ = AppendMenuW(widget, MF_STRING | check(look.sources.net), ID_NETWORK_SPEED, &windows::core::HSTRING::from(tr("Show network speed")));
-                icons.set(widget, ID_NETWORK_SPEED as u32, false, ui::glyph::WIFI);
+                let _ = AppendMenuW(position, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                if let Ok(sub) = CreatePopupMenu() {
+                    let mut checked = ID_POSITION_CUSTOM;
+                    for (i, px) in POSITION_OFFSETS.iter().enumerate() {
+                        let label = if *px == 0 { tr("Next to the notification area") } else { trf("{px} px to the left", &[("px", &px.to_string())]) };
+                        let grey = if align_left && !vertical_bar { MF_GRAYED } else { MF_ENABLED };
+                        let _ = AppendMenuW(sub, MF_STRING | grey, ID_POSITION_FIRST + i, &windows::core::HSTRING::from(label));
+                        if *px == offset {
+                            checked = ID_POSITION_FIRST + i;
+                        }
+                    }
+                    if checked == ID_POSITION_CUSTOM {
+                        // Set with the 10 px steps (or by hand in the registry, TaskbarOffset).
+                        let label = trf("Custom: {px} px to the left", &[("px", &offset.to_string())]);
+                        let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, ID_POSITION_CUSTOM, &windows::core::HSTRING::from(label));
+                    }
+                    let _ = CheckMenuRadioItem(sub, ID_POSITION_FIRST as u32, ID_POSITION_CUSTOM as u32, checked as u32, MF_BYCOMMAND.0);
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    let step = |on: bool| if on && !(align_left && !vertical_bar) { MF_STRING } else { MF_STRING | MF_GRAYED };
+                    let _ = AppendMenuW(sub, step(offset < POSITION_MAX), ID_POSITION_LEFT, &windows::core::HSTRING::from(tr("Move 10 px left")));
+                    icons.set(sub, ID_POSITION_LEFT as u32, false, ui::glyph::LEFT);
+                    let _ = AppendMenuW(sub, step(offset > 0), ID_POSITION_RIGHT, &windows::core::HSTRING::from(tr("Move 10 px right")));
+                    icons.set(sub, ID_POSITION_RIGHT as u32, false, ui::glyph::RIGHT);
+                    // Anywhere along the taskbar: the widget follows the mouse, a click puts it down.
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    let _ = AppendMenuW(
+                        sub,
+                        MF_STRING | if vertical_bar { MF_GRAYED } else { MF_ENABLED },
+                        ID_POSITION_MOVE,
+                        &windows::core::HSTRING::from(tr("Change position (move it, then click)")),
+                    );
+                    icons.set(sub, ID_POSITION_MOVE as u32, false, ui::glyph::SETTINGS);
+                    let n = GetMenuItemCount(Some(position));
+                    let _ = AppendMenuW(position, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Position on the taskbar")));
+                    icons.set(position, n as u32, true, ui::glyph::SETTINGS);
+                }
+                if let Ok(sub) = CreatePopupMenu() {
+                    let mut checked = ID_HEIGHT_CUSTOM;
+                    for (i, px) in HEIGHT_OFFSETS.iter().enumerate() {
+                        let label = match *px {
+                            0 => tr("Centred"),
+                            p if p < 0 => trf("{px} px up", &[("px", &(-p).to_string())]),
+                            p => trf("{px} px down", &[("px", &p.to_string())]),
+                        };
+                        let _ = AppendMenuW(sub, MF_STRING, ID_HEIGHT_FIRST + i, &windows::core::HSTRING::from(label));
+                        if *px == offset_y {
+                            checked = ID_HEIGHT_FIRST + i;
+                        }
+                    }
+                    if checked == ID_HEIGHT_CUSTOM {
+                        let label = if offset_y < 0 {
+                            trf("Custom: {px} px up", &[("px", &(-offset_y).to_string())])
+                        } else {
+                            trf("Custom: {px} px down", &[("px", &offset_y.to_string())])
+                        };
+                        let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, ID_HEIGHT_CUSTOM, &windows::core::HSTRING::from(label));
+                    }
+                    let _ = CheckMenuRadioItem(sub, ID_HEIGHT_FIRST as u32, ID_HEIGHT_CUSTOM as u32, checked as u32, MF_BYCOMMAND.0);
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    let step = |on: bool| if on { MF_STRING } else { MF_STRING | MF_GRAYED };
+                    let _ = AppendMenuW(sub, step(offset_y > -HEIGHT_MAX), ID_HEIGHT_UP, &windows::core::HSTRING::from(tr("Move 10 px up")));
+                    icons.set(sub, ID_HEIGHT_UP as u32, false, ui::glyph::UP);
+                    let _ = AppendMenuW(sub, step(offset_y < HEIGHT_MAX), ID_HEIGHT_DOWN, &windows::core::HSTRING::from(tr("Move 10 px down")));
+                    icons.set(sub, ID_HEIGHT_DOWN as u32, false, ui::glyph::DOWN);
+                    let n = GetMenuItemCount(Some(position));
+                    let _ = AppendMenuW(position, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Height on the taskbar")));
+                    icons.set(position, n as u32, true, ui::glyph::SETTINGS);
+                }
+                // With more than one monitor: all of them, the main one only, or one other monitor only.
+                if !others.is_empty()
+                    && let Ok(sub) = CreatePopupMenu()
+                {
+                    let _ = AppendMenuW(sub, MF_STRING, ID_MONITOR_ALL, &windows::core::HSTRING::from(tr("All monitors")));
+                    let _ = AppendMenuW(sub, MF_STRING, ID_MONITOR_MAIN, &windows::core::HSTRING::from(tr("Main monitor only")));
+                    let ids: Vec<String> = others.iter().map(|o| o.0.clone()).collect();
+                    let checked = match choice.as_str() {
+                        "all" => ID_MONITOR_ALL,
+                        "main" => ID_MONITOR_MAIN,
+                        id => match find_monitor(&monitor_id(taskbar), &ids, id) {
+                            Some(SelectedMonitor::Main) => ID_MONITOR_MAIN,
+                            Some(SelectedMonitor::Other(i)) => ID_MONITOR_FIRST + i,
+                            None => ID_MONITOR_GONE,
+                        },
+                    };
+                    for (i, (_, label)) in others.iter().enumerate() {
+                        let _ = AppendMenuW(sub, MF_STRING, ID_MONITOR_FIRST + i, &windows::core::HSTRING::from(trf("{monitor} only", &[("monitor", label)])));
+                    }
+                    if checked == ID_MONITOR_GONE {
+                        let _ = AppendMenuW(
+                            sub,
+                            MF_STRING | MF_GRAYED,
+                            ID_MONITOR_GONE,
+                            &windows::core::HSTRING::from(tr("Chosen monitor (not connected, shown on main)")),
+                        );
+                    }
+                    let _ = CheckMenuRadioItem(sub, ID_MONITOR_ALL as u32, ID_MONITOR_GONE as u32, checked as u32, MF_BYCOMMAND.0);
+                    let n = GetMenuItemCount(Some(position));
+                    let _ = AppendMenuW(position, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Show widget on")));
+                    icons.set(position, n as u32, true, ui::glyph::MONITOR);
+                    let _ = AppendMenuW(position, MF_STRING | check(mirroring), ID_MIRRORING, &windows::core::HSTRING::from(tr("Mirror other widgets")));
+                    icons.set(position, ID_MIRRORING as u32, false, ui::glyph::COPY);
+                }
+                let _ = AppendMenuW(position, MF_STRING | check(lock_order), ID_LOCK_ORDER, &windows::core::HSTRING::from(tr("Lock device positions")));
+                icons.set(position, ID_LOCK_ORDER as u32, false, ui::glyph::LOCK);
+                let n = GetMenuItemCount(Some(menu));
+                let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, position.0 as usize, &windows::core::HSTRING::from(tr("Widget position")));
+                icons.set(menu, n as u32, true, ui::glyph::SETTINGS);
+            }
+            // The computer's own numbers.
+            if let Ok(pc) = CreatePopupMenu() {
+                ui::MenuIcons::check_or_icon(pc);
+                let _ = AppendMenuW(pc, MF_STRING | check(look.sources.loads), ID_SYSTEM_STATS, &windows::core::HSTRING::from(tr("Show CPU, GPU and RAM")));
+                icons.set(pc, ID_SYSTEM_STATS as u32, false, ui::glyph::CHIP);
+                let _ = AppendMenuW(pc, MF_STRING | check(look.sources.net), ID_NETWORK_SPEED, &windows::core::HSTRING::from(tr("Show network speed")));
+                icons.set(pc, ID_NETWORK_SPEED as u32, false, ui::glyph::WIFI);
                 if let Ok(sub) = CreatePopupMenu() {
                     ui::MenuIcons::check_or_icon(sub);
                     for (id, label, on) in [
@@ -9285,155 +9440,18 @@ unsafe fn show_menu_once(
                     }
                     let selected = if units == TemperatureUnit::Fahrenheit { ID_TEMPERATURE_FAHRENHEIT } else { ID_TEMPERATURE_CELSIUS };
                     let _ = CheckMenuRadioItem(sub, ID_TEMPERATURE_CELSIUS as u32, ID_TEMPERATURE_FAHRENHEIT as u32, selected as u32, MF_BYCOMMAND.0);
-                    let n = GetMenuItemCount(Some(widget));
-                    let _ = AppendMenuW(widget, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Temperature")));
-                    icons.set(widget, n as u32, true, ui::glyph::CHIP);
+                    let n = GetMenuItemCount(Some(pc));
+                    let _ = AppendMenuW(pc, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Temperature")));
+                    icons.set(pc, n as u32, true, ui::glyph::CHIP);
                 }
-                if let Ok(sub) = CreatePopupMenu() {
-                    let mut checked = ID_POSITION_CUSTOM;
-                    for (i, px) in POSITION_OFFSETS.iter().enumerate() {
-                        let label = if *px == 0 { tr("Next to the notification area") } else { trf("{px} px to the left", &[("px", &px.to_string())]) };
-                        let grey = if align_left && !vertical_bar { MF_GRAYED } else { MF_ENABLED };
-                        let _ = AppendMenuW(sub, MF_STRING | grey, ID_POSITION_FIRST + i, &windows::core::HSTRING::from(label));
-                        if *px == offset {
-                            checked = ID_POSITION_FIRST + i;
-                        }
-                    }
-                    if checked == ID_POSITION_CUSTOM {
-                        // Set with the 10 px steps (or by hand in the registry, TaskbarOffset).
-                        let label = trf("Custom: {px} px to the left", &[("px", &offset.to_string())]);
-                        let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, ID_POSITION_CUSTOM, &windows::core::HSTRING::from(label));
-                    }
-                    let _ = CheckMenuRadioItem(sub, ID_POSITION_FIRST as u32, ID_POSITION_CUSTOM as u32, checked as u32, MF_BYCOMMAND.0);
-                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-                    let step = |on: bool| if on && !(align_left && !vertical_bar) { MF_STRING } else { MF_STRING | MF_GRAYED };
-                    let _ = AppendMenuW(sub, step(offset < POSITION_MAX), ID_POSITION_LEFT, &windows::core::HSTRING::from(tr("Move 10 px left")));
-                    icons.set(sub, ID_POSITION_LEFT as u32, false, ui::glyph::LEFT);
-                    let _ = AppendMenuW(sub, step(offset > 0), ID_POSITION_RIGHT, &windows::core::HSTRING::from(tr("Move 10 px right")));
-                    icons.set(sub, ID_POSITION_RIGHT as u32, false, ui::glyph::RIGHT);
-                    // Anywhere along the taskbar: the widget follows the mouse, a click puts it down.
-                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-                    let _ = AppendMenuW(
-                        sub,
-                        MF_STRING | if vertical_bar { MF_GRAYED } else { MF_ENABLED },
-                        ID_POSITION_MOVE,
-                        &windows::core::HSTRING::from(tr("Change position (move it, then click)")),
-                    );
-                    icons.set(sub, ID_POSITION_MOVE as u32, false, ui::glyph::SETTINGS);
-                    let n = GetMenuItemCount(Some(widget));
-                    let _ = AppendMenuW(widget, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Position on the taskbar")));
-                    icons.set(widget, n as u32, true, ui::glyph::SETTINGS);
-                }
-                if let Ok(sub) = CreatePopupMenu() {
-                    let mut checked = ID_HEIGHT_CUSTOM;
-                    for (i, px) in HEIGHT_OFFSETS.iter().enumerate() {
-                        let label = match *px {
-                            0 => tr("Centred"),
-                            p if p < 0 => trf("{px} px up", &[("px", &(-p).to_string())]),
-                            p => trf("{px} px down", &[("px", &p.to_string())]),
-                        };
-                        let _ = AppendMenuW(sub, MF_STRING, ID_HEIGHT_FIRST + i, &windows::core::HSTRING::from(label));
-                        if *px == offset_y {
-                            checked = ID_HEIGHT_FIRST + i;
-                        }
-                    }
-                    if checked == ID_HEIGHT_CUSTOM {
-                        let label = if offset_y < 0 {
-                            trf("Custom: {px} px up", &[("px", &(-offset_y).to_string())])
-                        } else {
-                            trf("Custom: {px} px down", &[("px", &offset_y.to_string())])
-                        };
-                        let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, ID_HEIGHT_CUSTOM, &windows::core::HSTRING::from(label));
-                    }
-                    let _ = CheckMenuRadioItem(sub, ID_HEIGHT_FIRST as u32, ID_HEIGHT_CUSTOM as u32, checked as u32, MF_BYCOMMAND.0);
-                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-                    let step = |on: bool| if on { MF_STRING } else { MF_STRING | MF_GRAYED };
-                    let _ = AppendMenuW(sub, step(offset_y > -HEIGHT_MAX), ID_HEIGHT_UP, &windows::core::HSTRING::from(tr("Move 10 px up")));
-                    icons.set(sub, ID_HEIGHT_UP as u32, false, ui::glyph::UP);
-                    let _ = AppendMenuW(sub, step(offset_y < HEIGHT_MAX), ID_HEIGHT_DOWN, &windows::core::HSTRING::from(tr("Move 10 px down")));
-                    icons.set(sub, ID_HEIGHT_DOWN as u32, false, ui::glyph::DOWN);
-                    let n = GetMenuItemCount(Some(widget));
-                    let _ = AppendMenuW(widget, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Height on the taskbar")));
-                    icons.set(widget, n as u32, true, ui::glyph::SETTINGS);
-                }
-                // With more than one monitor: all of them, the main one only, or one other monitor only.
-                if !others.is_empty()
-                    && let Ok(sub) = CreatePopupMenu()
-                {
-                    let _ = AppendMenuW(sub, MF_STRING, ID_MONITOR_ALL, &windows::core::HSTRING::from(tr("All monitors")));
-                    let _ = AppendMenuW(sub, MF_STRING, ID_MONITOR_MAIN, &windows::core::HSTRING::from(tr("Main monitor only")));
-                    let ids: Vec<String> = others.iter().map(|o| o.0.clone()).collect();
-                    let checked = match choice.as_str() {
-                        "all" => ID_MONITOR_ALL,
-                        "main" => ID_MONITOR_MAIN,
-                        id => match find_monitor(&monitor_id(taskbar), &ids, id) {
-                            Some(SelectedMonitor::Main) => ID_MONITOR_MAIN,
-                            Some(SelectedMonitor::Other(i)) => ID_MONITOR_FIRST + i,
-                            None => ID_MONITOR_GONE,
-                        },
-                    };
-                    for (i, (_, label)) in others.iter().enumerate() {
-                        let _ = AppendMenuW(sub, MF_STRING, ID_MONITOR_FIRST + i, &windows::core::HSTRING::from(trf("{monitor} only", &[("monitor", label)])));
-                    }
-                    if checked == ID_MONITOR_GONE {
-                        let _ = AppendMenuW(
-                            sub,
-                            MF_STRING | MF_GRAYED,
-                            ID_MONITOR_GONE,
-                            &windows::core::HSTRING::from(tr("Chosen monitor (not connected, shown on main)")),
-                        );
-                    }
-                    let _ = CheckMenuRadioItem(sub, ID_MONITOR_ALL as u32, ID_MONITOR_GONE as u32, checked as u32, MF_BYCOMMAND.0);
-                    let n = GetMenuItemCount(Some(widget));
-                    let _ = AppendMenuW(widget, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Show widget on")));
-                    icons.set(widget, n as u32, true, ui::glyph::MONITOR);
-                    let _ = AppendMenuW(widget, MF_STRING | check(mirroring), ID_MIRRORING, &windows::core::HSTRING::from(tr("Mirror other widgets")));
-                    icons.set(widget, ID_MIRRORING as u32, false, ui::glyph::COPY);
-                }
-                let _ = AppendMenuW(widget, MF_STRING | check(lock_order), ID_LOCK_ORDER, &windows::core::HSTRING::from(tr("Lock device positions")));
-                icons.set(widget, ID_LOCK_ORDER as u32, false, ui::glyph::LOCK);
-                let (charge_anim, ring, connection_icons, show_bar, show_percent) = (look.charge_anim, look.ring, look.badges, look.show_bar, look.percent());
-                let _ = AppendMenuW(widget, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-                let _ = AppendMenuW(widget, MF_STRING | check(ring), ID_RING, &windows::core::HSTRING::from(tr("Ring style (icon inside a ring filled to the level)")));
-                icons.set(widget, ID_RING as u32, false, ui::glyph::RING);
-                let _ = AppendMenuW(widget, MF_STRING | check(show_bar), ID_SHOW_BAR, &windows::core::HSTRING::from(tr("Show battery bar")));
-                icons.set(widget, ID_SHOW_BAR as u32, false, ui::glyph::STATISTICS);
-                let _ = AppendMenuW(widget, MF_STRING | check(show_percent), ID_SHOW_PERCENT, &windows::core::HSTRING::from(tr("Show battery percentage")));
-                icons.set(widget, ID_SHOW_PERCENT as u32, false, ui::glyph::VIEW);
-                if let Ok(sub) = CreatePopupMenu() {
-                    ui::MenuIcons::check_or_icon(sub);
-                    let mut checked = None;
-                    for (idx, (sz, label)) in TEXT_SIZES.iter().enumerate() {
-                        let id = ID_TEXT_SIZE_FIRST + idx;
-                        let _ = AppendMenuW(sub, MF_STRING, id, &windows::core::HSTRING::from(tr(label)));
-                        if *sz == if text_size == 0 { TEXT_SIZE_DEFAULT } else { text_size } {
-                            checked = Some(id as u32);
-                        }
-                    }
-                    if let Some(id) = checked {
-                        let _ = CheckMenuRadioItem(sub, ID_TEXT_SIZE_FIRST as u32, (ID_TEXT_SIZE_FIRST + TEXT_SIZES.len() - 1) as u32, id, MF_BYCOMMAND.0);
-                    }
-                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-                    let _ = AppendMenuW(sub, MF_STRING | check(text_bold), ID_TEXT_BOLD, &windows::core::HSTRING::from(tr("Bold percentage text")));
-                    let n = GetMenuItemCount(Some(widget));
-                    let _ = AppendMenuW(widget, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Percentage text size")));
-                    icons.set(widget, n as u32, true, ui::glyph::SETTINGS);
-                }
-                let _ = AppendMenuW(widget, MF_STRING | check(charge_anim), ID_CHARGE_ANIM, &windows::core::HSTRING::from(tr("Charging animation")));
-                icons.set(widget, ID_CHARGE_ANIM as u32, false, ui::glyph::BOLT);
-                let _ = AppendMenuW(widget, MF_STRING | check(look.level_colors), ID_LEVEL_COLORS, &windows::core::HSTRING::from(tr("Colour by level (green, yellow, red)")));
-                icons.set(widget, ID_LEVEL_COLORS as u32, false, ui::glyph::COLOR);
-                let _ = AppendMenuW(widget, MF_STRING | check(connection_icons), ID_CONNECTION_ICONS, &windows::core::HSTRING::from(tr("Show connection icons")));
-                icons.set(widget, ID_CONNECTION_ICONS as u32, false, ui::glyph::WIFI);
-                let captions = with_app(|a| !a.captions_off).unwrap_or(true);
-                let _ = AppendMenuW(widget, MF_STRING | check(captions), ID_CAPTIONS, &windows::core::HSTRING::from(tr("Captions for devices of the same kind")));
                 let n = GetMenuItemCount(Some(menu));
-                let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, widget.0 as usize, &windows::core::HSTRING::from(tr("Widget")));
-                icons.set(menu, n as u32, true, ui::glyph::VIEW);
+                let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, pc.0 as usize, &windows::core::HSTRING::from(tr("PC sensors")));
+                icons.set(menu, n as u32, true, ui::glyph::CHIP);
             }
-            // Settings: reading, language, autostart and updates.
-            if let Ok(settings_menu) = CreatePopupMenu() {
-                ui::MenuIcons::check_or_icon(settings_menu);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+            // How and when the batteries are read.
+            if let Ok(reading) = CreatePopupMenu() {
+                ui::MenuIcons::check_or_icon(reading);
                 // How often the battery levels are read, and whether a device change triggers a read.
                 if let Ok(sub) = CreatePopupMenu() {
                     let current = refresh_minutes();
@@ -9441,9 +9459,9 @@ unsafe fn show_menu_once(
                         let check = if *m == current { MF_CHECKED } else { MF_UNCHECKED };
                         let _ = AppendMenuW(sub, MF_STRING | check, ID_INTERVAL_BASE + j, &windows::core::HSTRING::from(tr(label)));
                     }
-                    let n = GetMenuItemCount(Some(settings_menu));
-                    let _ = AppendMenuW(settings_menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Refresh battery every")));
-                    icons.set(settings_menu, n as u32, true, ui::glyph::HISTORY);
+                    let n = GetMenuItemCount(Some(reading));
+                    let _ = AppendMenuW(reading, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Refresh battery every")));
+                    icons.set(reading, n as u32, true, ui::glyph::HISTORY);
                 }
                 if let Ok(sub) = CreatePopupMenu() {
                     let current = keep_level_hours();
@@ -9451,24 +9469,43 @@ unsafe fn show_menu_once(
                         let check = if *hours == current { MF_CHECKED } else { MF_UNCHECKED };
                         let _ = AppendMenuW(sub, MF_STRING | check, ID_KEEP_LEVEL_BASE + j, &windows::core::HSTRING::from(tr(label)));
                     }
-                    let n = GetMenuItemCount(Some(settings_menu));
-                    let _ = AppendMenuW(settings_menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Keep last level for")));
-                    icons.set(settings_menu, n as u32, true, ui::glyph::HISTORY);
+                    let n = GetMenuItemCount(Some(reading));
+                    let _ = AppendMenuW(reading, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Keep last level for")));
+                    icons.set(reading, n as u32, true, ui::glyph::HISTORY);
                 }
                 let on_change = if refresh_on_change() { MF_CHECKED } else { MF_UNCHECKED };
-                let _ = AppendMenuW(settings_menu, MF_STRING | on_change, ID_ON_CHANGE, &windows::core::HSTRING::from(tr("Refresh when a device connects or disconnects")));
-                icons.set(settings_menu, ID_ON_CHANGE as u32, false, ui::glyph::USB);
-                let _ = AppendMenuW(settings_menu, MF_STRING | check(pause_in_games()), ID_PAUSE_IN_GAMES, &windows::core::HSTRING::from(tr("Pause battery reads while a game is full screen")));
-                icons.set(settings_menu, ID_PAUSE_IN_GAMES as u32, false, ui::glyph::SILENT);
-                let _ = AppendMenuW(settings_menu, MF_STRING | check(batteryhub::drivers::razer::dpi_shown()), ID_MOUSE_DPI, &windows::core::HSTRING::from(tr("Mouse DPI on the hover card (Razer, Logitech)")));
-                icons.set(settings_menu, ID_MOUSE_DPI as u32, false, ui::glyph::TOUCH);
+                let _ = AppendMenuW(reading, MF_STRING | on_change, ID_ON_CHANGE, &windows::core::HSTRING::from(tr("Refresh when a device connects or disconnects")));
+                icons.set(reading, ID_ON_CHANGE as u32, false, ui::glyph::USB);
+                let _ = AppendMenuW(reading, MF_STRING | check(pause_in_games()), ID_PAUSE_IN_GAMES, &windows::core::HSTRING::from(tr("Pause battery reads while a game is full screen")));
+                icons.set(reading, ID_PAUSE_IN_GAMES as u32, false, ui::glyph::SILENT);
+                let _ = AppendMenuW(reading, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
                 let _ = AppendMenuW(
-                    settings_menu,
+                    reading,
                     MF_STRING | check(ps_bluetooth()),
                     ID_PS_BLUETOOTH,
                     &windows::core::HSTRING::from(tr("PlayStation battery over Bluetooth (some games then ignore the controller)")),
                 );
-                icons.set(settings_menu, ID_PS_BLUETOOTH as u32, false, ui::glyph::WIFI);
+                icons.set(reading, ID_PS_BLUETOOTH as u32, false, ui::glyph::WIFI);
+                if let Ok(sub) = CreatePopupMenu() {
+                    let chosen = idle_pad_minutes();
+                    for (n, minutes) in batteryhub::idle_pads::CHOICES.into_iter().enumerate() {
+                        let label = match minutes {
+                            0 => tr("Never"),
+                            10 => tr("10 minutes"),
+                            30 => tr("30 minutes"),
+                            60 => tr("1 hour"),
+                            _ => tr("15 minutes"),
+                        };
+                        let _ = AppendMenuW(sub, MF_STRING | check(minutes == chosen), ID_IDLE_PADS_FIRST + n, &windows::core::HSTRING::from(label));
+                    }
+                    let _ = AppendMenuW(reading, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Disconnect idle Bluetooth controllers")));
+                }
+                let n = GetMenuItemCount(Some(menu));
+                let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, reading.0 as usize, &windows::core::HSTRING::from(tr("Battery reading")));
+                icons.set(menu, n as u32, true, ui::glyph::HISTORY);
+            }
+            if let Ok(notices) = CreatePopupMenu() {
+                ui::MenuIcons::check_or_icon(notices);
                 if let Ok(sub) = CreatePopupMenu() {
                     ui::MenuIcons::check_or_icon(sub);
                     let _ = AppendMenuW(sub, MF_STRING | check(voice_enabled), ID_SOUND_TOGGLE, &windows::core::HSTRING::from(tr("Enable (20% / 10%)")));
@@ -9487,27 +9524,19 @@ unsafe fn show_menu_once(
                     let _ = AppendMenuW(sub, MF_STRING, ID_SOUND_IMPORT, &windows::core::HSTRING::from(tr("Import sound file (.wav)...")));
                     let _ = AppendMenuW(sub, MF_STRING, ID_SOUND_TEST, &windows::core::HSTRING::from(tr("Test sound")));
                     let _ = AppendMenuW(sub, MF_STRING | if has_custom { MF_ENABLED } else { MF_GRAYED }, ID_SOUND_RESET, &windows::core::HSTRING::from(tr("Reset to Windows default")));
-                    let n = GetMenuItemCount(Some(settings_menu));
-                    let _ = AppendMenuW(settings_menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Low-battery sound")));
-                    icons.set(settings_menu, n as u32, true, ui::glyph::BELL);
+                    let n = GetMenuItemCount(Some(notices));
+                    let _ = AppendMenuW(notices, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Low-battery sound")));
+                    icons.set(notices, n as u32, true, ui::glyph::BELL);
                 }
                 let notify_full = with_app(|a| a.notify_full).unwrap_or_default();
-                let _ = AppendMenuW(settings_menu, MF_STRING | check(notify_full), ID_NOTIFY_FULL, &windows::core::HSTRING::from(tr("Notify when fully charged")));
-                if let Ok(sub) = CreatePopupMenu() {
-                    let chosen = idle_pad_minutes();
-                    for (n, minutes) in batteryhub::idle_pads::CHOICES.into_iter().enumerate() {
-                        let label = match minutes {
-                            0 => tr("Never"),
-                            10 => tr("10 minutes"),
-                            30 => tr("30 minutes"),
-                            60 => tr("1 hour"),
-                            _ => tr("15 minutes"),
-                        };
-                        let _ = AppendMenuW(sub, MF_STRING | check(minutes == chosen), ID_IDLE_PADS_FIRST + n, &windows::core::HSTRING::from(label));
-                    }
-                    let _ = AppendMenuW(settings_menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Disconnect idle Bluetooth controllers")));
-                }
-                let _ = AppendMenuW(settings_menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                let _ = AppendMenuW(notices, MF_STRING | check(notify_full), ID_NOTIFY_FULL, &windows::core::HSTRING::from(tr("Notify when fully charged")));
+                let n = GetMenuItemCount(Some(menu));
+                let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, notices.0 as usize, &windows::core::HSTRING::from(tr("Notifications")));
+                icons.set(menu, n as u32, true, ui::glyph::BELL);
+            }
+            // The program itself.
+            if let Ok(settings_menu) = CreatePopupMenu() {
+                ui::MenuIcons::check_or_icon(settings_menu);
                 settings::append_device_profiles(settings_menu, SETTINGS_KEY, icons);
                 let _ = AppendMenuW(settings_menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
                 // Language: Windows' language, every built-in and user language, and a new one.
