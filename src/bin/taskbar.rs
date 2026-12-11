@@ -107,6 +107,11 @@ const TIMER_RING_CHARGE: usize = 29;
 const TIMER_VIBRATION: usize = 30;
 /// The hover card's relative measurement time is about to change.
 const TIMER_CARD_AGE: usize = 32;
+/// The last place of the mouse after steps of a drag were skipped (MOVE_EVERY).
+const TIMER_MOVE: usize = 33;
+/// A dragged widget takes at most one step in this time: a gaming mouse reports every ms, and
+/// answering each report left no time for the other widgets' animation.
+const MOVE_EVERY: std::time::Duration = std::time::Duration::from_millis(7);
 /// Private memory the widget may keep resident; more is handed back to Windows at the next look.
 const KEEP_RESIDENT: usize = 1536 * 1024;
 /// Not more often: memory handed back and used again at once costs page faults and CPU spikes
@@ -848,6 +853,8 @@ struct App {
     pull: Option<(HWND, i32)>,
     /// The widgets moving along with the dragged one: (strip, px from its left edge).
     moving_mates: Vec<(HWND, i32)>,
+    /// When the last step of the drag was taken.
+    moved_at: Option<Instant>,
     /// While moving: every widget shown on that taskbar as it was before: (strip, left, width, layout).
     moving_from: Vec<(HWND, i32, i32, Layout)>,
     /// Devices no shown widget has: left out of the strip's list altogether.
@@ -2646,6 +2653,7 @@ impl App {
             let key = strip.0 as isize;
             let mut v = self.views.remove(&key).unwrap_or_default();
             let before = v.size;
+            let shown = v.px.clone();
             let items = arrive_and_leave(&mut v.shown, &mut v.presence, want);
             if items.is_empty() {
                 // Turned off or all hidden: the last one has popped out.
@@ -2668,11 +2676,14 @@ impl App {
             }
             let resized = before != v.size;
             grown |= resized;
+            let same = shown == v.px;
             self.views.insert(key, v);
             // A new size: its placement gives it the image together with its new place.
             if !resized && !self.popping(strip) {
-                self.push(strip);
-            } else if self.drag.is_none() {
+                if !same {
+                    self.push(strip);
+                }
+            } else if !resized && self.drag.is_none() {
                 self.place_widget(bar, strip);
             }
         }
@@ -4026,6 +4037,15 @@ impl App {
     /// Changes the place and order of the widget in `strip` (every widget's while they mirror the
     /// main one), saved when `save`, and moves the widgets there.
     fn change_layout(&mut self, strip: HWND, save: bool, f: impl FnOnce(&mut Layout)) {
+        self.note_layout(strip, save, f);
+        self.last_place = Default::default();
+        self.paint();
+        self.place();
+        self.sync_mirrors();
+    }
+
+    /// change_layout without showing it yet.
+    fn note_layout(&mut self, strip: HWND, save: bool, f: impl FnOnce(&mut Layout)) {
         let before = self.layout_of(strip);
         let mut lay = before.clone();
         f(&mut lay);
@@ -4084,10 +4104,6 @@ impl App {
             // A new place: the taskbar's items are checked again at once (not a minute-old answer).
             batteryhub::tray_probe::left_refresh_soon();
         }
-        self.last_place = Default::default();
-        self.paint();
-        self.place();
-        self.sync_mirrors();
     }
 
     /// Every widget back to its first place, next to the clock.
@@ -4185,6 +4201,27 @@ impl App {
         self.move_step();
     }
 
+    /// The mouse moved while a widget is being dragged: a step, at most one per MOVE_EVERY.
+    fn move_tick(&mut self) {
+        let early = self.moved_at.is_some_and(|at| at.elapsed() < MOVE_EVERY);
+        unsafe {
+            if early && self.moving.is_some() {
+                SetTimer(Some(self.main), TIMER_MOVE, 10, None);
+                return;
+            }
+            let _ = KillTimer(Some(self.main), TIMER_MOVE);
+        }
+        if self.moving.is_none() {
+            return;
+        }
+        self.move_step();
+        // Timers wait while the mouse keeps moving: the others' animation goes on from here.
+        if self.glide.is_some() || !self.mirror_glides.borrow().is_empty() {
+            self.glide_step();
+        }
+        self.moved_at = Some(Instant::now());
+    }
+
     /// While moving: the widget (or the ticked block) follows the mouse and every other widget,
     /// the devices' one like the sensors' ones, steps aside from where it was (`arrange`).
     fn move_step(&mut self) {
@@ -4213,28 +4250,39 @@ impl App {
         let spots = arrange(&items, end.x);
         let mut to: Vec<(HWND, i32)> = block.iter().map(|&(h, at)| (h, spots[0] + at)).collect();
         to.extend(others.iter().zip(&spots[1..]).map(|(f, &x)| (f.0, x)));
-        // The devices' widget first: the sensors' ones keep clear of where it is.
-        to.sort_by_key(|m| self.is_sensor(m.0));
         let mut changed = false;
         for (h, x) in to {
             let x = (x as f32 / s).round() as i32;
-            let lay = self.layout_of(h);
+            let mut lay = self.layout_of(h);
             if (lay.side, lay.free_x, lay.dock) == (SIDE_FREE, x, 0) {
                 continue;
             }
             changed = true;
-            let free = |l: &mut Layout| (l.side, l.free_x, l.dock) = (SIDE_FREE, x, 0);
+            (lay.side, lay.free_x, lay.dock) = (SIDE_FREE, x, 0);
+            // Only noted here: drawing and saving wait until it is let go (end_move).
             if self.is_sensor(h) {
-                let mut lay = lay;
-                free(&mut lay);
                 let key = self.sensor_strip_key(h);
                 self.sensor_lays.borrow_mut().insert(key, lay);
+            } else if self.own_layout(h) {
+                if let Some(v) = self.view_mut(h) {
+                    v.lay = Some(lay);
+                }
             } else {
-                self.change_layout(h, false, free);
+                (self.side, self.align_left, self.after_icons, self.free_x) = (SIDE_FREE, true, false, x);
             }
         }
-        if changed {
-            self.place_sensors();
+        if !changed {
+            return;
+        }
+        // Only the windows of this taskbar move; the copies on the others follow when let go.
+        let (br, right) = self.bar_span(bar);
+        for (h, x, w) in self.hand_spots(bar, br, right, None) {
+            let (Some(x), Some(at)) = (x, self.widget_rect(bar, h)) else { continue };
+            if h == self.strip && !self.strip_popup {
+                self.move_strip(x, at.1);
+            } else {
+                self.show_mirror_at(bar, h, x, at.1, SIZE { cx: w, cy: at.3 - at.1 });
+            }
         }
     }
 
@@ -4245,9 +4293,8 @@ impl App {
         }
         let bar = self.bar_of(strip);
         self.moving_mates.clear();
-        let mut all = std::mem::take(&mut self.moving_from);
-        // The devices' widget first, as while moving.
-        all.sort_by_key(|f| self.is_sensor(f.0));
+        let all = std::mem::take(&mut self.moving_from);
+        self.moved_at = None;
         // Let go over the icons: the nearest free place, and that is where it stays.
         let (br, right) = self.bar_span(bar);
         let spots = self.hand_spots(bar, br, right, None);
@@ -4256,7 +4303,10 @@ impl App {
             if keep && let Some(&(_, Some(x), _)) = spots.iter().find(|m| m.0 == *h) {
                 now.free_x = (x as f32 / self.view(*h).map_or(1.0, |v| v.scale)).round() as i32;
             }
-            self.change_layout(*h, true, |l| *l = now);
+            let old = (before.side, before.free_x, before.dock);
+            if self.is_sensor(*h) || (now.side, now.free_x, now.dock) != old || !keep {
+                self.note_layout(*h, true, |l| *l = now);
+            }
         }
         if keep {
             // The readings take the order their widgets now stand in (used by the side choices).
@@ -4276,7 +4326,10 @@ impl App {
                 self.sensor_lays.borrow_mut().clear();
             }
         }
-        self.place_sensors();
+        // Once for all of them, on every taskbar: nothing is drawn differently, only placed.
+        self.last_place = Default::default();
+        self.place();
+        self.sync_mirrors();
     }
 
     /// Left edge (client x of `bar`) of a widget `w` wide on the horizontal taskbar `bar` (screen
@@ -4357,7 +4410,13 @@ impl App {
         let devices = std::iter::once((self.taskbar, self.strip)).chain(self.mirrors.iter().copied()).find(|m| m.0 == bar).map(|m| m.1);
         // The devices' widget first, then the devices' own ones, then the readings.
         let mut strips: Vec<HWND> = self.sensor_strips.iter().filter(|m| m.0 == bar).map(|m| m.1).collect();
-        strips.sort_by_key(|&h| (self.sensor_kinds.contains_key(&(h.0 as isize)), self.sensor_order(h)));
+        strips.sort_by_cached_key(|&h| match self.sensor_kinds.get(&(h.0 as isize)) {
+            None => (0, self.sensor_order(h)),
+            Some(DeviceKind::Cpu) => (1, 0),
+            Some(DeviceKind::Memory) => (1, 1),
+            Some(DeviceKind::Gpu) => (1, 2),
+            Some(_) => (1, 3),
+        });
         let width = |h: HWND| size.filter(|m| m.0 == h).map_or_else(|| self.view(h).map_or(0, |v| v.size.cx), |m| m.1);
         let scale = |h: HWND| self.view(h).map_or(1.0, |v| v.scale);
         let px = |h: HWND, lay: &Layout| (lay.free_x as f32 * scale(h)).round() as i32;
@@ -5366,8 +5425,6 @@ impl App {
                     let mut glides = self.mirror_glides.borrow_mut();
                     match glides.iter_mut().find(|g| g.0 == strip) {
                         Some(g) if g.2 == to => {}
-                        // While dragging the target creeps: the glide goes on, not over again.
-                        Some(g) if self.moving.is_some() => g.2 = to,
                         Some(g) => *g = (strip, cp, to, Instant::now()),
                         None => glides.push((strip, cp, to, Instant::now())),
                     }
@@ -5395,7 +5452,6 @@ impl App {
                     let from = POINT { x: cur.left, y: cur.top };
                     match glides.iter_mut().find(|g| g.0 == strip) {
                         Some(g) if g.2 == sp => {}
-                        Some(g) if self.moving.is_some() => g.2 = sp,
                         Some(g) => *g = (strip, from, sp, Instant::now()),
                         None => glides.push((strip, from, sp, Instant::now())),
                     }
@@ -5404,7 +5460,9 @@ impl App {
                 }
                 glides.retain(|g| g.0 != strip);
                 drop(glides);
-                if self.popping(strip) {
+                if !hidden && same_size && self.follows_mouse(strip) {
+                    let _ = SetWindowPos(strip, None, sp.x, sp.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                } else if self.popping(strip) {
                     let _ = SetWindowPos(strip, Some(HWND_TOPMOST), sp.x, sp.y, size.cx, size.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 } else {
                     // New image, size and place in one step, then shown (on top) if it was hidden.
@@ -5748,10 +5806,7 @@ impl App {
             }
             // A segmented taskbar: no glide, it looks at where the strip is when its windows move.
             if visible && same_size && from != to && !self.follows_mouse(self.strip) && !segmented(self.taskbar) {
-                self.glide = Some(match self.glide {
-                    Some((start, _, at)) if self.moving.is_some() => (start, to, at),
-                    _ => (from, to, Instant::now()),
-                });
+                self.glide = Some((from, to, Instant::now()));
                 let _ = SetWindowPos(self.strip, Some(HWND_TOP), 0, 0, 0, 0, raise);
                 SetTimer(Some(self.main), TIMER_GLIDE, 15, None);
                 return;
@@ -5797,6 +5852,10 @@ impl App {
                 // Its image again once it is there: a move can drop it (see show_mirror_at).
                 if e >= 1.0 {
                     self.push(strip);
+                }
+            } else if e < 1.0 {
+                unsafe {
+                    let _ = SetWindowPos(strip, None, at.x, at.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                 }
             } else if let Some(v) = self.view(strip) {
                 let px = if strip == self.hovered && v.lit.len() == v.px.len() { &v.lit } else { &v.px };
@@ -12000,7 +12059,7 @@ extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
             WM_MOUSEMOVE => {
                 with_app(|a| {
                     if a.moving.is_some() {
-                        a.move_step();
+                        a.move_tick();
                     } else if a.pull.is_some() {
                         a.pull_step();
                     } else {
@@ -12161,6 +12220,7 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     TIMER_RING_CHARGE => a.paint_levels(),
                     TIMER_MIRROR_IN => a.mirror_in_step(),
                     TIMER_GLIDE => a.glide_step(),
+                    TIMER_MOVE => a.move_tick(),
                     TIMER_LEFT_PROBE => {
                         a.left_probes = a.left_probes.saturating_sub(1);
                         if a.left_probes == 0 {
