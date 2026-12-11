@@ -3,8 +3,8 @@
 //! read, and only used when the card names the same, connected phone.
 //!
 //! Simplified Chinese is the card seen by the contributor; the English and Japanese texts are the
-//! ones the original C++ BatteryHub reads (GPL-3.0, src/drivers/phonelink_protocol.h). A card in
-//! another language is ignored and the Bluetooth level stays.
+//! ones the original C++ BatteryHub reads (GPL-3.0, src/drivers/phonelink_protocol.h). In another
+//! language the level is the number next to the tooltip's `%` (see `any_language`).
 use std::{fs, path::PathBuf, time::Duration};
 
 use windows::{Data::Json::JsonObject, core::HSTRING};
@@ -40,6 +40,24 @@ fn status(tooltip: &str) -> Option<(i32, bool)> {
     (percent <= 100).then_some((i32::from(percent), charging))
 }
 
+/// The level in a card of a language whose texts are not listed here (Polish, German...): the
+/// number next to the only `%` of the tooltip. Charging is not known there. The listed languages
+/// keep their own strict texts, so their disconnected cards stay ignored.
+fn any_language(tooltip: &str) -> Option<(i32, bool)> {
+    if ["电池", "Battery ", "バッテリー"].iter().any(|p| tooltip.starts_with(p)) || tooltip.matches('%').count() != 1 {
+        return None;
+    }
+    let (before, after) = tooltip.split_once('%')?;
+    let before = before.trim_end();
+    let mut digits: String = before.chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
+    if digits.is_empty() {
+        // Turkish writes the sign first: %80.
+        digits = after.trim_start().chars().take_while(char::is_ascii_digit).collect();
+    }
+    let percent: i32 = digits.parse().ok()?;
+    (percent <= 100).then_some((percent, false))
+}
+
 pub(super) struct Reading {
     pub percent: i32,
     pub charging: bool,
@@ -70,24 +88,23 @@ pub(super) fn reading(device_name: &str) -> Option<Reading> {
 }
 
 /// The first battery tooltip in the card's layout (body / columns / items only).
-fn find_status(node: &JsonObject, depth: usize) -> Option<(i32, bool)> {
-    if let Some(found) = node.GetNamedString(&HSTRING::from("tooltip")).ok().and_then(|t| status(&t.to_string())) {
+fn find_status(node: &JsonObject, depth: usize, read: fn(&str) -> Option<(i32, bool)>) -> Option<(i32, bool)> {
+    if let Some(found) = node.GetNamedString(&HSTRING::from("tooltip")).ok().and_then(|t| read(&t.to_string())) {
         return Some(found);
     }
     if depth >= MAX_DEPTH {
         return None;
     }
-    ["body", "columns", "items"].iter().find_map(|field| children(node, field).find_map(|c| find_status(&c, depth + 1)))
+    ["body", "columns", "items"].iter().find_map(|field| children(node, field).find_map(|c| find_status(&c, depth + 1, read)))
 }
 
 fn parse_card(data: &str, device_name: &str) -> Option<(i32, bool)> {
     let card = JsonObject::Parse(&HSTRING::from(data.trim_start_matches('\u{feff}'))).ok()?;
     let spoken = card.GetNamedString(&HSTRING::from("speak")).ok()?.to_string();
-    let name = CONNECTED.iter().find_map(|suffix| spoken.strip_suffix(suffix))?;
-    if name != device_name {
-        return None;
+    if let Some(name) = CONNECTED.iter().find_map(|suffix| spoken.strip_suffix(suffix)) {
+        return (name == device_name).then(|| find_status(&card, 0, status)).flatten();
     }
-    find_status(&card, 0)
+    spoken.strip_prefix(device_name)?.starts_with(" - ").then(|| find_status(&card, 0, any_language)).flatten()
 }
 
 #[cfg(test)]
@@ -123,5 +140,10 @@ mod tests {
         assert_eq!(parse_card(&card.replace("已连接到你的电脑", "已从电脑断开连接"), "Test phone"), None);
         let english = r#"{"speak":"Test phone - Connected to your PC","body":[{"items":[{"tooltip":"Battery 40% remaining"}]}]}"#;
         assert_eq!(parse_card(english, "Test phone"), Some((40, false)));
+        let polish = r#"{"speak":"Test phone - Połączono z komputerem","body":[{"items":[{"tooltip":"Pozostało 63% baterii"}]}]}"#;
+        assert_eq!(parse_card(polish, "Test phone"), Some((63, false)));
+        assert_eq!(parse_card(polish, "Test"), None);
+        assert_eq!(any_language("Pil: %80 kaldı"), Some((80, false)));
+        assert_eq!(any_language("Akku 55 %"), Some((55, false)));
     }
 }

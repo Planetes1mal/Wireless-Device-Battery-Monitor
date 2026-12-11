@@ -11368,6 +11368,13 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     }
                     // None: the administrator prompt was declined.
                     None => {}
+                    // No driver: winget is missing or failed, so it is offered by hand.
+                    Some(2) => {
+                        let ask = tr("BatteryHub could not install the PawnIO driver. Open pawnio.eu to download it yourself? After installing it, switch the CPU temperature on again.");
+                        if message(hwnd, &ask, MB_YESNO | MB_ICONWARNING) == IDYES {
+                            open_url("https://pawnio.eu");
+                        }
+                    }
                     Some(_) => {
                         message(hwnd, &tr("The processor temperature could not be set up. Check that winget works and try again."), MB_OK | MB_ICONWARNING);
                     }

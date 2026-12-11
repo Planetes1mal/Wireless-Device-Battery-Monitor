@@ -505,3 +505,4 @@ BatteryHub - Check for updates = BatteryHub - Verifică actualizările
 Icon and image files = Fișiere cu pictograme și imagini
 WAV audio (*.wav) = Audio WAV (*.wav)
 All files = Toate fișierele
+BatteryHub could not install the PawnIO driver. Open pawnio.eu to download it yourself? After installing it, switch the CPU temperature on again. = BatteryHub nu a putut instala driverul PawnIO. Deschideți pawnio.eu pentru a-l descărca manual? După instalare, activați din nou temperatura procesorului.

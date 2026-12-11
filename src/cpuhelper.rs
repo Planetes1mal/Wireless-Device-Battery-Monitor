@@ -128,11 +128,13 @@ fn schtasks(args: &[&str]) -> bool {
     run(&crate::install::known_folder(&FOLDERID_System).join("schtasks.exe"), args)
 }
 
-fn winget(verb: &str, extra: &[&str]) -> bool {
+/// With `show`, winget gets a console window of its own, so the user sees the driver being
+/// downloaded and installed.
+fn winget(verb: &str, extra: &[&str], show: bool) -> bool {
     let exe = crate::install::known_folder(&FOLDERID_LocalAppData).join(r"Microsoft\WindowsApps\winget.exe");
     let mut args = vec![verb, "--id", PAWNIO_ID, "--exact", "--source", "winget", "--silent", "--disable-interactivity", "--accept-source-agreements"];
     args.extend(extra);
-    run(&exe, &args)
+    if show { Command::new(&exe).args(&args).status().is_ok_and(|s| s.success()) } else { run(&exe, &args) }
 }
 
 /// A security descriptor in the task's XML did not let users in (access denied after setup), so it
@@ -201,7 +203,7 @@ pub fn setup() -> i32 {
         return 3;
     }
     if Driver::open().is_none() {
-        let done = winget("install", &["--accept-package-agreements"]);
+        let done = winget("install", &["--accept-package-agreements"], true);
         if Driver::open().is_none() && !done {
             return 2;
         }
@@ -235,7 +237,7 @@ pub fn remove() -> i32 {
     let dir = folder();
     schtasks(&["/End", "/TN", TASK]);
     schtasks(&["/Delete", "/TN", TASK, "/F"]);
-    let driver_gone = !dir.join(OUR_DRIVER).exists() || winget("uninstall", &[]);
+    let driver_gone = !dir.join(OUR_DRIVER).exists() || winget("uninstall", &[], false);
     // This process may be the copy in the folder: the folder goes a few seconds after it ends.
     let system = crate::install::known_folder(&FOLDERID_System);
     // Started in System32, so "ping" is Windows' own; a quote first would be eaten by cmd.
