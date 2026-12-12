@@ -43,6 +43,7 @@ CPU = CPU
 Centred = কেন্দ্রে
 Charge ended {when}. = চার্জ শেষ হয়েছে {when}।
 Charging = চার্জিং
+Charging status unknown = চার্জ হচ্ছে কি না জানা নেই
 Charging history = চার্জিং ইতিহাস
 Charging. The time to full needs a measured charge first. = চার্জিং। পূর্ণ হতে কত সময় লাগবে তা জানতে আগে একটি মাপা চার্জ দরকার।
 Check for updates... = আপডেট খুঁজুন...

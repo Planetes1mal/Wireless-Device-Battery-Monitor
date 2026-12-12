@@ -44,6 +44,7 @@ CPU = CPU
 Centred = Centred
 Charge ended {when}. = Charge ended {when}.
 Charging = Charging
+Charging status unknown = Charging status unknown
 Charging history = Charging history
 Charging. The time to full needs a measured charge first. = Charging. The time to full needs a measured charge first.
 Check for updates... = Check for updates...

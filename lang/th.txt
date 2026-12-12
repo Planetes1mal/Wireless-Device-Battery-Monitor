@@ -43,6 +43,7 @@ CPU = CPU
 Centred = กึ่งกลาง
 Charge ended {when}. = ชาร์จเสร็จเมื่อ {when}
 Charging = กำลังชาร์จ
+Charging status unknown = ไม่ทราบสถานะการชาร์จ
 Charging history = ประวัติการชาร์จ
 Charging. The time to full needs a measured charge first. = กำลังชาร์จ ต้องมีการชาร์จที่วัดได้ก่อนจึงจะคำนวณเวลาจนเต็มได้
 Check for updates... = ตรวจหาอัปเดต...

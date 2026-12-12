@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Na střed
 Charge ended {when}. = Nabíjení skončilo {when}.
 Charging = Nabíjí se
+Charging status unknown = Stav nabíjení není znám
 Charging history = Historie nabíjení
 Charging. The time to full needs a measured charge first. = Nabíjí se. Čas do plna vyžaduje nejprve změřené nabíjení.
 Check for updates... = Zkontrolovat aktualizace...

@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Di tengah
 Charge ended {when}. = Pengisian selesai {when}.
 Charging = Mengisi daya
+Charging status unknown = Status pengisian daya tidak diketahui
 Charging history = Riwayat pengisian
 Charging. The time to full needs a measured charge first. = Mengisi daya. Waktu hingga penuh memerlukan pengisian yang terukur terlebih dulu.
 Check for updates... = Periksa pembaruan...

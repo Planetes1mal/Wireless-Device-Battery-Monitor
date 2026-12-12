@@ -44,8 +44,9 @@ fn to_json(list: &[DeviceStatus]) -> String {
         .map(|s| {
             let detail = if s.detail.is_empty() { s.buds.and_then(|b| b.levels()).unwrap_or_default() } else { s.detail.clone() };
             let measured_at = s.measured_at.map(|at| at.to_string());
+            let level_only = if s.level_only { ",\"levelOnly\":true" } else { "" };
             format!(
-                "{{\"key\":\"{}\",\"name\":\"{}\",\"via\":\"{}\",\"kind\":\"{}\",\"percent\":{},\"level\":\"{}\",\"detail\":\"{}\",\"charging\":{},\"full\":{},\"asleep\":{},\"connected\":{},\"millivolts\":{},\"graceSec\":{},\"measuredAt\":{}}}",
+                "{{\"key\":\"{}\",\"name\":\"{}\",\"via\":\"{}\",\"kind\":\"{}\",\"percent\":{},\"level\":\"{}\",\"detail\":\"{}\",\"charging\":{},\"full\":{}{level_only},\"asleep\":{},\"connected\":{},\"millivolts\":{},\"graceSec\":{},\"measuredAt\":{}}}",
                 escape(&s.key),
                 escape(&s.name),
                 escape(&s.via),
@@ -92,6 +93,15 @@ mod tests {
         assert!(j.starts_with("[{\"key\":\"k\",\"name\":\"AULA X5 Ultra\",\"via\":\"\",\"kind\":\"mouse\",\"percent\":77,"));
         assert!(j.ends_with("}]\n"));
         assert_eq!(to_json(&[]), "[]\n");
+    }
+
+    #[test]
+    fn rainy75_marks_a_level_without_a_charge_state() {
+        let keyboard = DeviceStatus { percent: 100, level_only: true, ..Default::default() };
+        let json = to_json(&[keyboard]);
+        assert!(json.contains("\"percent\":100,"));
+        assert!(json.contains("\"charging\":false,\"full\":false,\"levelOnly\":true,"));
+        assert!(!to_json(&[DeviceStatus::default()]).contains("levelOnly"));
     }
 
     #[test]

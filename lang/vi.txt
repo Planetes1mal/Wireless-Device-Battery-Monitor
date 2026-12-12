@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Ở giữa
 Charge ended {when}. = Sạc xong lúc {when}.
 Charging = Đang sạc
+Charging status unknown = Chưa rõ trạng thái sạc
 Charging history = Lịch sử sạc
 Charging. The time to full needs a measured charge first. = Đang sạc. Cần đo được một lần sạc trước để tính thời gian đến khi đầy.
 Check for updates... = Kiểm tra cập nhật...

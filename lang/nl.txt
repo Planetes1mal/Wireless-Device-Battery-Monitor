@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Gecentreerd
 Charge ended {when}. = Opladen klaar {when}.
 Charging = Opladen
+Charging status unknown = Laadstatus onbekend
 Charging history = Laadgeschiedenis
 Charging. The time to full needs a measured charge first. = Opladen. De tijd tot vol heeft eerst een gemeten laadbeurt nodig.
 Check for updates... = Zoeken naar updates...

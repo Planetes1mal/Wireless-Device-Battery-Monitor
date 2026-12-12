@@ -93,23 +93,34 @@ pub fn counts_charge(s: &Session) -> bool {
     s.to >= s.from.saturating_add(MIN_RISE) && s.secs() >= MIN_CHARGE_SECS
 }
 
+pub(crate) fn monitoring(pts: &[Point]) -> Stats {
+    Stats {
+        readings: pts.len(),
+        first_reading: pts.first().map(|p| p.t),
+        monitored_secs: pts.windows(2).filter(|pair| !pair[1].starts()).map(|pair| pair[1].t.saturating_sub(pair[0].t)).sum(),
+        ..Default::default()
+    }
+}
+
 /// Statistics of `pts` (oldest first, as History::series returns them). `current` is the
 /// device's level and charging state right now, if it is connected.
 pub fn compute(pts: &[Point], current: Option<(i32, bool)>) -> Stats {
-    let mut st = Stats { readings: pts.len(), first_reading: pts.first().map(|p| p.t), ..Default::default() };
     // A 0 % reading right before a real level is the device not having reported yet (a headset
     // whose dongle just woke up): left in, that session "rose" by the whole battery and cancelled
     // every drop measured. The gap it opened stays a gap.
     let mut clean: Vec<Point> = Vec::with_capacity(pts.len());
     let mut carry_start = false;
     for (i, p) in pts.iter().enumerate() {
-        if p.level == 0 && !p.charging() && pts.get(i + 1).is_some_and(|n| !n.starts() && n.level >= MIN_DROP) {
+        if p.level == 0 && !p.charging() && !p.level_only()
+            && pts.get(i + 1).is_some_and(|n| !n.starts() && !n.level_only() && n.level >= MIN_DROP)
+        {
             carry_start |= p.starts();
             continue;
         }
         let flags = if std::mem::take(&mut carry_start) { p.flags | START } else { p.flags };
         clean.push(Point { flags, ..*p });
     }
+    let mut st = Stats { readings: pts.len(), first_reading: pts.first().map(|p| p.t), ..monitoring(&clean) };
     let pts = &clean[..];
     // Runs: consecutive points of the same state within one stretch of monitoring.
     // Right after a charge a device keeps reporting the level it reached for a while (the reading
@@ -117,18 +128,22 @@ pub fn compute(pts: &[Point], current: Option<(i32, bool)>) -> Stats {
     // first change of level after a charge, or those hours would count as hours without any drop.
     let mut settling = false;
     // Some devices clear the charging bit when their full indicator comes on.
-    let on_power = |p: &Point| p.charging() || p.full();
+    let on_power = |p: &Point| (!p.level_only()).then_some(p.charging() || p.full());
     let mut i = 0;
     while i < pts.len() {
-        let charging = on_power(&pts[i]);
+        let Some(charging) = on_power(&pts[i]) else {
+            settling = false;
+            i += 1;
+            continue;
+        };
         let mut j = i + 1;
-        while j < pts.len() && !pts[j].starts() && on_power(&pts[j]) == charging {
+        while j < pts.len() && !pts[j].starts() && on_power(&pts[j]) == Some(charging) {
             j += 1;
         }
         // The next reading in the same stretch shows when this state ended: a discharge run ends
         // at the first reading on power (the level there is still the battery's), so it counts.
         let mut run: Vec<Point> = pts[i..j].to_vec();
-        if !charging && j < pts.len() && !pts[j].starts() {
+        if !charging && j < pts.len() && !pts[j].starts() && !pts[j].level_only() {
             // By the first reading on power the level may already have gone up: the run ends
             // there with its own last level, never with the charger's.
             let last = run[run.len() - 1].level;
@@ -151,21 +166,6 @@ pub fn compute(pts: &[Point], current: Option<(i32, bool)>) -> Stats {
             if charging { st.charges.push(s) } else { st.discharges.push(s) }
         }
         i = j;
-    }
-    // Monitored time: sum of the stretches.
-    let mut seg_start = None;
-    let mut prev: Option<&Point> = None;
-    for p in pts {
-        if p.starts() || seg_start.is_none() {
-            if let (Some(s), Some(e)) = (seg_start, prev) {
-                st.monitored_secs += e.t.saturating_sub(s);
-            }
-            seg_start = Some(p.t);
-        }
-        prev = Some(p);
-    }
-    if let (Some(s), Some(e)) = (seg_start, prev) {
-        st.monitored_secs += e.t.saturating_sub(s);
     }
 
     // A session that ends a little higher than it started (a reading jumping back by 1 %) counts
@@ -318,6 +318,7 @@ mod tests {
         // A headset whose dongle woke up said 0 % before its real 80 %: that is no 80 % rise.
         let pts = [p(0, 90, START), p(120, 85, 0), p(300, 0, START), p(301, 80, 0), p(420, 78, 0), p(600, 72, 0)];
         let st = compute(&pts, Some((72, false)));
+        assert_eq!((st.readings, st.monitored_secs), (pts.len(), (120 + 600 - 301) * 60));
         assert!(st.discharge_rate.is_some(), "{st:?}");
         assert_eq!(st.discharges.len(), 2, "the gap before the 0 % reading stays a gap");
     }

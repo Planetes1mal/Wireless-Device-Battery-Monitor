@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Ortada
 Charge ended {when}. = Şarj bitti: {when}.
 Charging = Şarj oluyor
+Charging status unknown = Şarj durumu bilinmiyor
 Charging history = Şarj geçmişi
 Charging. The time to full needs a measured charge first. = Şarj oluyor. Dolana kadar kalan süre için önce ölçülmüş bir şarj gerekir.
 Check for updates... = Güncellemeleri denetle...

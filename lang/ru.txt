@@ -43,6 +43,7 @@ CPU = ЦП
 Centred = По центру
 Charge ended {when}. = Зарядка завершена {when}.
 Charging = Заряжается
+Charging status unknown = Статус зарядки неизвестен
 Charging history = История зарядок
 Charging. The time to full needs a measured charge first. = Заряжается. Для времени до полного заряда сначала нужна измеренная зарядка.
 Check for updates... = Проверить обновления...

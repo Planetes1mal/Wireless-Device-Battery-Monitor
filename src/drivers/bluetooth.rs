@@ -54,6 +54,15 @@ fn kind_from_category(c: &str) -> DeviceKind {
     }
 }
 
+pub(crate) fn is_rainy75(name: &str) -> bool {
+    matches!(name, "Rainy 75-1" | "Rainy 75-2" | "Rainy 75-3")
+}
+
+fn apply_known_model(s: &mut DeviceStatus) {
+    s.level_only = is_rainy75(&s.name);
+    s.kind = if s.level_only { DeviceKind::Keyboard } else { correct_known_kind(&s.name, s.kind) };
+}
+
 fn strip_service_suffix(n: String) -> String {
     for suf in [" Hands-Free AG", " Hands-Free", " Avrcp Transport", " Stereo", " Audio Gateway"] {
         if n.len() > suf.len() && n.ends_with(suf) {
@@ -272,7 +281,7 @@ pub fn poll(ctx: &mut PollContext) {
         }
         let phone = container_cod.get(cid).is_some_and(|&c| kind_from_class_of_device(c) == DeviceKind::Phone)
             || container_cat.get(cid).is_some_and(|c| kind_from_category(c) == DeviceKind::Phone);
-        if !phone {
+        if !phone || is_rainy75(name) {
             continue;
         }
         phones.push(cid);
@@ -331,7 +340,7 @@ pub fn poll(ctx: &mut PollContext) {
         if s.kind == DeviceKind::Other {
             s.kind = guess_kind(&s.name);
         }
-        s.kind = correct_known_kind(&s.name, s.kind);
+        apply_known_model(&mut s);
         if speakers.contains(cid) {
             s.kind = DeviceKind::Speaker; // a portable box is not a headset, even with CoD audio
         } else if s.kind == DeviceKind::Headset
@@ -391,6 +400,25 @@ mod tests {
         assert!(!is_duplicate(&bt, &[row("razer:0290", false)]));
         assert!(is_duplicate(&bt, &[row("bt:{1}", false)])); // our own entry
         assert!(!is_duplicate(&bt, &[row("bt:{2}", true)])); // another device of the same model
+    }
+
+    #[test]
+    fn rainy75_only_matches_the_three_bluetooth_slots() {
+        let read = |name: &str| {
+            let mut s = DeviceStatus { name: name.into(), kind: DeviceKind::Mouse, percent: 73, ..Default::default() };
+            apply_known_model(&mut s);
+            s
+        };
+        for name in ["Rainy 75-1", "Rainy 75-2", "Rainy 75-3"] {
+            let s = read(name);
+            assert_eq!(s.kind, DeviceKind::Keyboard);
+            assert_eq!(s.charge_text(), "73%");
+        }
+        for name in ["Rainy 75", "Rainy 75-4", "Rainy 75-10", "Rainy 75-1 Pro", "Rainy75 V2", "Wireless Gaming Keyboard"] {
+            let s = read(name);
+            assert_eq!(s.kind, DeviceKind::Mouse);
+            assert_eq!(s.charge_text(), "73%, on battery");
+        }
     }
 
     #[test]

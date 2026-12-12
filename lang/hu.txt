@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Középen
 Charge ended {when}. = A töltés véget ért: {when}.
 Charging = Töltés
+Charging status unknown = A töltés állapota ismeretlen
 Charging history = Töltési előzmények
 Charging. The time to full needs a measured charge first. = Töltés. A teljes töltésig hátralévő időhöz előbb egy mért töltés kell.
 Check for updates... = Frissítések keresése...

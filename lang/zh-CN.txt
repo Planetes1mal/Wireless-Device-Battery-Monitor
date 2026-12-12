@@ -43,6 +43,7 @@ CPU = CPU
 Centred = 居中
 Charge ended {when}. = 充电结束于 {when}。
 Charging = 充电中
+Charging status unknown = 充电状态未知
 Charging history = 充电历史
 Charging. The time to full needs a measured charge first. = 充电中。需要先测得一次充电才能计算充满时间。
 Check for updates... = 检查更新...
