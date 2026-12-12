@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Na środku
 Charge ended {when}. = Ładowanie zakończone {when}.
 Charging = Ładowanie
+Charging status unknown = Nieznany stan ładowania
 Charging history = Historia ładowania
 Charging. The time to full needs a measured charge first. = Ładowanie. Czas do pełna wymaga najpierw zmierzonego ładowania.
 Check for updates... = Sprawdź aktualizacje...

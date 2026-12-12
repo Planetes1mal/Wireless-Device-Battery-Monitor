@@ -27,6 +27,7 @@ pub const CHARGING: u8 = 1;
 pub const START: u8 = 2;
 /// The device reported a full battery.
 pub const FULL: u8 = 4;
+const LEVEL_ONLY: u8 = 8;
 const MAGIC: &[u8; 4] = b"BHH2";
 const OLD_VALUE: &str = "History";
 
@@ -46,6 +47,9 @@ impl Point {
     }
     pub fn full(&self) -> bool {
         self.flags & FULL != 0
+    }
+    pub fn level_only(&self) -> bool {
+        self.flags & LEVEL_ONLY != 0
     }
 }
 
@@ -79,10 +83,18 @@ pub fn gap_limit(minutes: u32) -> u64 {
 impl History {
     /// Adds a reading; returns true when a point was stored. `gap` comes from `gap_limit`.
     pub fn record(&mut self, key: &str, now: u64, level: i32, charging: bool, full: bool, gap: u64) -> bool {
+        let flags = if charging { CHARGING } else { 0 } | if full { FULL } else { 0 };
+        self.record_flags(key, now, level, flags, gap)
+    }
+
+    pub fn record_level_only(&mut self, key: &str, now: u64, level: i32, gap: u64) -> bool {
+        self.record_flags(key, now, level, LEVEL_ONLY, gap)
+    }
+
+    fn record_flags(&mut self, key: &str, now: u64, level: i32, flags: u8, gap: u64) -> bool {
         if !(0..=100).contains(&level) {
             return false;
         }
-        let flags = if charging { CHARGING } else { 0 } | if full { FULL } else { 0 };
         let obs = Point { t: now, level: level as u8, flags };
         let s = self.devices.entry(key.to_string()).or_default();
         let Some(&last) = s.pts.last() else {
@@ -108,7 +120,7 @@ impl History {
             self.mark_dirty();
             return true;
         }
-        let state = |p: &Point| p.flags & (CHARGING | FULL);
+        let state = |p: &Point| p.flags & (CHARGING | FULL | LEVEL_ONLY);
         if last.level != obs.level || state(&last) != state(&obs) || now - last.t >= STEP_SECS {
             s.pending = None;
             s.pts.push(obs);
@@ -214,12 +226,17 @@ impl History {
 
     /// Puts a copy of the readings of `key` (and its earbuds) by, before a join mixes them (#818).
     /// The copies are named under the device, so they age out and are deleted with it.
-    pub fn keep_before_join(&mut self, key: &str) {
+    pub fn keep_before_join(&mut self, key: &str, level_only: bool) {
         self.flush();
         for suffix in ["", "#L", "#R"] {
             if let Some(s) = self.devices.get(&format!("{key}{suffix}")).cloned() {
                 self.devices.insert(format!("{key}{suffix}#before"), s);
                 self.mark_dirty();
+            }
+        }
+        if level_only && key.starts_with("bt:") && let Some(series) = self.devices.get_mut(key) {
+            for point in series.pts.iter_mut().take_while(|p| !p.level_only() && !p.charging() && !p.full()) {
+                point.flags |= LEVEL_ONLY;
             }
         }
     }
@@ -316,7 +333,7 @@ impl History {
                 .as_chunks::<6>()
                 .0
                 .iter()
-                .map(|c| Point { t: u32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u64, level: c[4].min(100), flags: c[5] & (CHARGING | START | FULL) })
+                .map(|c| Point { t: u32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u64, level: c[4].min(100), flags: c[5] & (CHARGING | START | FULL | LEVEL_ONLY) })
                 .collect();
             // Out-of-order points (a clock set back) would break the charts: keep time order.
             pts.dedup_by(|b, a| b.t < a.t);
@@ -565,7 +582,7 @@ const FLAT_SECS: u64 = 3600;
 /// the changes (of level or charging), with the 1-2-1 average of the sensor charts. Both ends of
 /// a long plateau and the first and last reading keep their measured level.
 pub fn curve(seg: &[Point]) -> Vec<(Point, f64)> {
-    let mut runs = seg.chunk_by(|a, b| a.level == b.level && a.charging() == b.charging()).peekable();
+    let mut runs = seg.chunk_by(|a, b| a.level == b.level && a.charging() == b.charging() && a.level_only() == b.level_only()).peekable();
     let mut knots = Vec::new();
     while let Some(run) = runs.next() {
         let first = run[0];
@@ -676,6 +693,49 @@ mod tests {
         let segs = segments(p, 0, 8000);
         assert_eq!(segs.len(), 2);
         assert_eq!(segs[0].last().unwrap().t, 300);
+    }
+
+    #[test]
+    fn rainy75_unknown_levels_do_not_become_discharge_after_joining() {
+        let mut h = History::default();
+        h.record("bt:1", 100, 96, false, false, 3600);
+        h.record("bt:1", 3700, 60, false, false, 3600);
+        let original = h.series("bt:1");
+        h.keep_before_join("bt:1", true);
+        h.record("other", 4000, 60, false, false, 3600);
+        h.record("other", 7600, 54, false, false, 3600);
+        h.merge_series("bt:1", "other", 3600);
+        let series = History::decode(&h.encode()).series("other");
+        let stats = crate::stats::compute(&series, Some((54, false)));
+        assert_eq!((stats.readings, stats.monitored_secs), (4, 7500));
+        assert_eq!(stats.discharge_rate, Some(6.0));
+        assert_eq!(stats.remaining_h, Some(9.0));
+        h.back_to_before_join("bt:1");
+        assert_eq!(h.series("bt:1"), original);
+    }
+
+    #[test]
+    fn rainy75_a_temporary_unknown_does_not_reclassify_another_connection() {
+        let mut h = History::default();
+        h.record("other", 0, 90, false, false, 3600);
+        h.record("other", 3600, 80, false, false, 3600);
+        h.record_level_only("other", 3650, 79, 3600);
+        let original = h.series("other");
+        h.keep_before_join("other", true);
+        assert_eq!(h.series("other"), original);
+    }
+
+    #[test]
+    fn rainy75_switching_connections_preserves_equal_levels_and_splits_sessions() {
+        let mut h = History::default();
+        h.record("desk", 0, 90, false, false, 3600);
+        h.record_level_only("desk", 100, 90, 3600);
+        h.record_level_only("desk", 3700, 60, 3600);
+        h.record("desk", 3800, 60, false, false, 3600);
+        let series = History::decode(&h.encode()).series("desk");
+        let stats = crate::stats::compute(&series, Some((60, false)));
+        assert_eq!((stats.readings, stats.monitored_secs), (4, 3800));
+        assert!(stats.discharges.is_empty() && stats.charges.is_empty());
     }
 
     #[test]
@@ -920,7 +980,7 @@ mod tests {
         h.record("bt", 1000, 80, false, false, 900);
         h.record("usb", 1100, 40, false, false, 900);
         for k in ["usb", "bt"] {
-            h.keep_before_join(k);
+            h.keep_before_join(k, false);
         }
         h.merge_series("bt", "usb", 900);
         h.record("usb", 1200, 39, false, false, 900);

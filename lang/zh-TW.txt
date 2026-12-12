@@ -43,6 +43,7 @@ CPU = CPU
 Centred = 置中
 Charge ended {when}. = 充電結束於 {when}。
 Charging = 充電中
+Charging status unknown = 充電狀態未知
 Charging history = 充電記錄
 Charging. The time to full needs a measured charge first. = 充電中。需要先測得一次充電才能計算充滿時間。
 Check for updates... = 檢查更新...

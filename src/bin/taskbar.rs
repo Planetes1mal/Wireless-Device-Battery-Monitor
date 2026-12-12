@@ -615,8 +615,7 @@ struct App {
     manual: bool,
     /// "Refresh devices": forget every known device (no grace period) on the next result.
     forget: bool,
-    /// Devices whose status line is saved for the dashboard this session: (name, kind, via).
-    known_saved: HashMap<String, (String, u8, String)>,
+    known_saved: HashMap<String, (String, u8, String, bool)>,
     /// Whether the devices were enumerated at least once (the first read always enumerates).
     scanned: bool,
     /// The next poll was triggered by a device connecting / disconnecting: devices that are gone
@@ -5919,7 +5918,11 @@ impl App {
         let gap = batteryhub::history::gap_limit(refresh_minutes());
         for s in fresh {
             if s.has_live_state() && s.percent >= 0 && self.seen_saved.contains_key(&s.key) && !settings::battery_only(SETTINGS_KEY, &s.key) {
-                self.history.record(&s.key, now, s.percent, s.charging, s.is_full(), gap);
+                if s.level_only {
+                    self.history.record_level_only(&s.key, now, s.percent, gap);
+                } else {
+                    self.history.record(&s.key, now, s.percent, s.charging, s.is_full(), gap);
+                }
                 if let Some(b) = s.buds {
                     for (side, level, charging) in [("L", b.left, b.left_charging), ("R", b.right, b.right_charging)] {
                         if level >= 0 {
@@ -6012,7 +6015,7 @@ impl App {
         );
         let reading = if d.is_system() { self.sensor_seq } else { 0 };
         let temperature = d.temp.map(|celsius| (celsius, self.temperature_unit));
-        batteryhub::util::fnv1a(&format!("{text}|{reading}|{age:?}|{temperature:?}|{}|{}|{}", d.is_charging_estimated(), d.awaiting_report, self.card_scrim.0)) as u64
+        batteryhub::util::fnv1a(&format!("{text}|{reading}|{age:?}|{temperature:?}|{}|{}|{}|{}", d.is_charging_estimated(), d.awaiting_report, d.level_only, self.card_scrim.0)) as u64
     }
 
     /// The card's content for `d`: from the cache when nothing changed, else drawn again.
@@ -6360,25 +6363,8 @@ impl App {
         y += px(40.0);
         let series = self.history.series(&d.key);
         let read_now = d.has_live_state() && d.percent >= 0;
-        let st = batteryhub::stats::compute(&series, read_now.then_some((d.percent, d.charging)));
-        // Rate of the forecast: down on battery, up while charging (none when full or not read).
-        let est = if !read_now || d.is_full() {
-            None
-        } else if d.charging {
-            st.charge_estimate()
-        } else {
-            st.discharge_estimate()
-        };
         let (show_chart, show_time) = card_opts(&d.key);
-        let left_text = if !read_now || d.is_full() || !show_time {
-            String::new()
-        } else {
-            match st.time_left(d.percent, d.charging) {
-                Some((h, _)) if d.charging => trf("full in about {time}", &[("time", &fmt_hours(h))]),
-                Some((h, _)) => trf("about {time} left", &[("time", &fmt_hours(h))]),
-                None => tr("Time left: not enough data yet"),
-            }
-        };
+        let (est, left_text) = card_forecast(d, &series, show_time);
         if !left_text.is_empty() {
             let left = mask(&left_text, small_f, light);
             cv.draw(&left, pad, y, if est.is_some() { fg } else { dim }, 255);
@@ -7680,7 +7666,7 @@ impl App {
             let reported = self.devices.get(&s.key).map(|t| t.reported.clone()).unwrap_or_else(|| s.name.clone());
             let saved = DeviceStatus { connected: false, percent: -1, measured_at: None, awaiting_report: false, ..s.clone() };
             let line = batteryhub::dashboard::encode_status(&saved, &reported);
-            let sig = (s.name.clone(), s.kind as u8, s.via.clone());
+            let sig = (s.name.clone(), s.kind as u8, s.via.clone(), s.level_only);
             if self.known_saved.get(&s.key) != Some(&sig) && settings::set_known(SETTINGS_KEY, &s.key, &line) {
                 self.known_saved.insert(s.key.clone(), sig);
             }
@@ -9575,6 +9561,20 @@ fn card_opts(key: &str) -> (bool, bool) {
     (settings::card_chart(SETTINGS_KEY, key), settings::card_time(SETTINGS_KEY, key))
 }
 
+fn card_forecast(d: &DeviceStatus, series: &[batteryhub::history::Point], show_time: bool) -> (Option<batteryhub::stats::Estimate>, String) {
+    if !d.has_live_state() || d.percent < 0 || d.is_full() || d.level_only {
+        return (None, String::new());
+    }
+    let forecast = batteryhub::stats::compute(series, Some((d.percent, d.charging))).time_left(d.percent, d.charging);
+    let text = match forecast {
+        _ if !show_time => String::new(),
+        Some((h, _)) if d.charging => trf("full in about {time}", &[("time", &fmt_hours(h))]),
+        Some((h, _)) => trf("about {time} left", &[("time", &fmt_hours(h))]),
+        None => tr("Time left: not enough data yet"),
+    };
+    (forecast.map(|(_, estimate)| estimate), text)
+}
+
 fn tool_info(owner: HWND, text: &mut [u16]) -> TTTOOLINFOW {
     TTTOOLINFOW {
         cbSize: size_of::<TTTOOLINFOW>() as u32,
@@ -11403,13 +11403,14 @@ fn on_same_name_prompt() {
 }
 
 fn perform_join(from: &DeviceStatus, to: &DeviceStatus) -> bool {
-    let first_join = !settings::merged_targets(SETTINGS_KEY).values().any(|t| *t == to.key);
+    let merged = settings::merged_targets(SETTINGS_KEY);
+    let first_join = |key: &str| !merged.values().any(|target| target == key);
     if !menu_history_edit(|a| a.edit_history(|h| {
         // Both as they were, for a separation; the kept one from before its first join only.
-        if first_join {
-            h.keep_before_join(&to.key);
+        if first_join(&to.key) {
+            h.keep_before_join(&to.key, to.level_only);
         }
-        h.keep_before_join(&from.key);
+        h.keep_before_join(&from.key, from.level_only && first_join(&from.key));
         h.merge_series(&from.key, &to.key, batteryhub::history::gap_limit(refresh_minutes()));
     })) {
         return false;
@@ -13404,6 +13405,19 @@ mod tests {
         assert_eq!(taskbar_tone(&px, true), None);
         assert_eq!(taskbar_tone(&[0; 4], false), None);
         assert_eq!(taskbar_tone(&[], true), None);
+    }
+
+    #[test]
+    fn rainy75_card_keeps_the_level_without_a_forecast() {
+        use batteryhub::history::{Point, START};
+        let series = [Point { t: 0, level: 100, flags: START }, Point { t: 3600, level: 75, flags: 0 }];
+        let mut d = DeviceStatus { name: "Desk".into(), percent: 75, level_only: true, ..Default::default() };
+        assert_eq!(tip_of(&d, TemperatureUnit::default()), "Desk: 75%");
+        assert_eq!(card_forecast(&d, &series, true), (None, String::new()));
+        d.level_only = false;
+        let (estimate, text) = card_forecast(&d, &series, true);
+        assert_eq!(estimate.unwrap().rate, 25.0);
+        assert_eq!(text, "about 3 h left");
     }
 
     #[test]

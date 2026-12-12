@@ -118,6 +118,7 @@ pub fn encode_status(s: &DeviceStatus, reported: &str) -> String {
         (s.is_charging_estimated() as u8).to_string(),
         (s.awaiting_report as u8).to_string(),
         s.measured_at.map(|at| at.to_string()).unwrap_or_default(),
+        (s.level_only as u8).to_string(),
     ]
     .join(&SEP.to_string())
 }
@@ -144,13 +145,14 @@ pub fn decode_status(line: &str) -> Option<(DeviceStatus, String)> {
         let v: Vec<i32> = b.split(',').filter_map(|x| x.parse().ok()).collect();
         (v.len() == 4).then(|| crate::device::Buds { left: v[0], left_charging: v[1] == 1, right: v[2], right_charging: v[3] == 1, case: None })
     });
+    let legacy_rainy75 = f.len() < 20 && f[0].starts_with("bt:") && f[3] == "Bluetooth" && crate::drivers::bluetooth::is_rainy75(f[2]);
     let s = DeviceStatus {
         key: f[0].into(),
         buds,
         dock_percent: f.get(15).and_then(|p| p.parse().ok()),
         name: f[1].into(),
         via: f[3].into(),
-        kind,
+        kind: if legacy_rainy75 { DeviceKind::Keyboard } else { kind },
         percent: f[5].parse().unwrap_or(-1),
         detail: f[6].into(),
         level_text: f[7].into(),
@@ -158,6 +160,7 @@ pub fn decode_status(line: &str) -> Option<(DeviceStatus, String)> {
         charging_estimated: f.get(16) == Some(&"1"),
         awaiting_report: f.get(17) == Some(&"1"),
         measured_at: f.get(18).and_then(|at| at.parse().ok()),
+        level_only: legacy_rainy75 || f.get(19) == Some(&"1"),
         full: f[9] == "1",
         asleep: f[10] == "1",
         connected: f[11] == "1",
@@ -566,8 +569,12 @@ impl Dash {
     }
 
     fn recompute(&mut self) {
-        let current = self.status.has_live_state().then_some((self.status.percent, self.status.charging && !self.status.is_full()));
-        self.stats = stats::compute(&self.series, current);
+        self.stats = if self.status.level_only {
+            stats::monitoring(&self.series)
+        } else {
+            let current = self.status.has_live_state().then_some((self.status.percent, self.status.charging && !self.status.is_full()));
+            stats::compute(&self.series, current)
+        };
         self.dirty = true;
     }
 
@@ -1054,8 +1061,7 @@ impl Dash {
         self.stats.charges.iter().filter(|s| stats::counts_charge(s)).count()
     }
 
-    fn overview(&mut self, b: &mut Buffer, pad: i32, y: i32, w: i32, h: i32) {
-        let now = history::now_secs();
+    fn overview_cards(&mut self, b: &mut Buffer, pad: i32, y: i32, w: i32, now: u64) -> i32 {
         let gap = self.px(12.0);
         let card_h = self.px(118.0);
         let cw = (w - 2 * pad - 3 * gap) / 4;
@@ -1091,7 +1097,13 @@ impl Dash {
             let r = rect(pad + i as i32 * (cw + gap), y, cw, card_h);
             self.stat_card(b, r, icon, &title, value, &note);
         }
-        let y = y + card_h + gap;
+        y + card_h + gap
+    }
+
+    fn overview(&mut self, b: &mut Buffer, pad: i32, y: i32, w: i32, h: i32) {
+        let now = history::now_secs();
+        let gap = self.px(12.0);
+        let y = if self.status.level_only { y } else { self.overview_cards(b, pad, y, w, now) };
         // Info card at the bottom, the chart fills the rest.
         let info = self.info_rows(now);
         let lf = self.fonts.get(self.px(12.0), 400, Face::Text);
@@ -1189,9 +1201,14 @@ impl Dash {
             x += widths[i];
         }
         let y = y + rh + gap;
+        let (label, span) = RANGES[self.range];
+        if self.status.level_only {
+            let title = trf("Battery level, last {range}", &[("range", &tr(label))]);
+            self.chart_card(b, rect(pad, y, w - 2 * pad, h - y - pad), &title, span, false, 0);
+            return;
+        }
         let lists_h = self.px(210.0);
         let chart_h = (h - y - lists_h - gap - pad).max(self.px(200.0));
-        let (label, span) = RANGES[self.range];
         if self.two_charts() {
             let half = (chart_h - gap) / 2;
             self.chart_card(b, rect(pad, y, w - 2 * pad, half), &trf("Left bud, last {range}", &[("range", &tr(label))]), span, true, 1);
@@ -1259,7 +1276,7 @@ impl Dash {
         }
     }
 
-    fn stats_tab(&mut self, b: &mut Buffer, pad: i32, y: i32, w: i32, h: i32) {
+    fn rate_cards(&mut self, b: &mut Buffer, pad: i32, y: i32, w: i32) -> i32 {
         let now = history::now_secs();
         let gap = self.px(12.0);
         let cw = (w - 2 * pad - 2 * gap) / 3;
@@ -1311,15 +1328,27 @@ impl Dash {
             let r = rect(pad + (i as i32 % 3) * (cw + gap), y + (i as i32 / 3) * (card_h + gap), cw, card_h);
             self.stat_card(b, r, icon, &title, value, &note);
         }
-        // Monitoring summary.
+        y + 2 * (card_h + gap)
+    }
+
+    fn stats_tab(&mut self, b: &mut Buffer, pad: i32, y: i32, w: i32, h: i32) {
+        let y = if self.status.level_only {
+            let chart_h = (h - y - pad - self.px(110.0)).max(self.px(160.0));
+            let title = trf("Battery level, last {range}", &[("range", &tr("7 days"))]);
+            self.chart_card(b, rect(pad, y, w - 2 * pad, chart_h), &title, history::KEEP_SECS, false, 0);
+            y + chart_h + self.px(12.0)
+        } else {
+            self.rate_cards(b, pad, y, w)
+        };
+        let now = history::now_secs();
+        let st = &self.stats;
         let t = self.theme;
-        let y = y + 2 * (card_h + gap);
         let r = rect(pad, y, w - 2 * pad, (h - y - pad).clamp(self.px(90.0), self.px(150.0)));
         b.card(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32, self.px(8.0) as f32, t.card, t.stroke);
         let p = self.px(16.0);
         let hf = self.fonts.get(self.px(14.0), 600, Face::Text);
         b.text(
-            &tr("How these figures are made"),
+            &if self.status.level_only { tr("Statistics") } else { tr("How these figures are made") },
             hf,
             t.text,
             rect(r.left + p, r.top + p - self.px(2.0), r.right - r.left - 2 * p, self.px(20.0)),
@@ -1327,16 +1356,16 @@ impl Dash {
         );
         let nf = self.fonts.get(self.px(13.0), 400, Face::Text);
         let (readings, time) = (st.readings.to_string(), fmt_hours(st.monitored_secs as f64 / 3600.0));
-        let first = match st.first_reading {
+        let mut text = match st.first_reading {
             Some(t) => trf("{count} readings over {time} of monitoring since {when}.", &[("count", &readings), ("time", &time), ("when", &fmt_when(t, now))]),
             None => trf("{count} readings over {time} of monitoring.", &[("count", &readings), ("time", &time)]),
         };
-        let text = format!(
-            "{first} {}",
-            tr(
+        if !self.status.level_only {
+            text.push(' ');
+            text.push_str(&tr(
                 "Only measured stretches count: time when BatteryHub was not running, the PC was off or the device was disconnected is left out, and nothing is filled in between readings. Sessions shorter than 30 minutes on battery or 5 minutes on power, or charges under 5%, are not used for averages."
-            )
-        );
+            ));
+        }
         b.text(
             &text,
             nf,
@@ -1359,8 +1388,9 @@ impl Dash {
         let lf = self.fonts.get(self.px(12.0), 400, Face::Text);
         let mut lx = r.right - p;
         let title_w = b.measure(title, hf).cx;
+        let incomplete = self.status.level_only || self.series_of(which).iter().any(Point::level_only);
         for (label, c) in [(tr("Charging"), t.blue), (tr("On battery"), t.green)] {
-            if lx - b.measure(&label, lf).cx - self.px(30.0) < r.left + p + title_w {
+            if incomplete || lx - b.measure(&label, lf).cx - self.px(30.0) < r.left + p + title_w {
                 break;
             }
             let lw = b.measure(&label, lf).cx;
@@ -1459,7 +1489,7 @@ impl Dash {
                     b.line(xa, ya, xb.max(xa), height(xb), lw, nc, 1.0);
                 }
                 // Charge start / end markers.
-                if markers && i > 0 && a.charging() != line[i - 1].0.charging() {
+                if markers && i > 0 && !a.level_only() && !line[i - 1].0.level_only() && a.charging() != line[i - 1].0.charging() {
                     b.circle(xa, to_y(ya), 4.0 * self.s, t.card, 1.0);
                     b.circle(xa, to_y(ya), 3.0 * self.s, t.blue, 1.0);
                 }
@@ -1511,10 +1541,12 @@ impl Dash {
                     .find_map(|seg| history::curve_at(&history::curve(seg), tt))
                     .unwrap_or(f64::from(p.level));
                 let y = plot.bottom - (ph as f32 * on_curve as f32 / 100.0) as i32;
-                (
-                    format!("{}  ·  {}%  ·  {}", fmt_when(tt, history::now_secs()), p.level, if p.charging() { tr("charging") } else { tr("on battery") }),
-                    Some((y, p.charging())),
-                )
+                let mut text = format!("{}  ·  {}%", fmt_when(tt, history::now_secs()), p.level);
+                if !self.status.level_only && !p.level_only() {
+                    text.push_str("  ·  ");
+                    text.push_str(&if p.charging() { tr("charging") } else { tr("on battery") });
+                }
+                (text, Some((y, p.charging())))
             }
             None => (format!("{}  ·  {}", fmt_when(tt, history::now_secs()), tr("no reading")), None),
         };
@@ -1555,6 +1587,8 @@ fn state_label_en(d: &DeviceStatus, t: &Theme) -> (&'static str, COLORREF) {
         (n_("Asleep"), t.faint)
     } else if d.awaiting_report {
         (AWAITING_REPORT_LABEL, t.faint)
+    } else if d.level_only {
+        (n_("Charging status unknown"), t.dim)
     } else if d.shows_full() {
         (n_("Fully charged"), t.green)
     } else if d.charging || d.is_charging_estimated() {
@@ -1926,7 +1960,7 @@ mod tests {
             for suffix in ["", "#L", "#R"] {
                 h.record(&format!("{key}{suffix}"), 100 + i as u64, 75, false, false, gap);
             }
-            h.keep_before_join(key);
+            h.keep_before_join(key, false);
         }
         for member in &keys[1..] {
             assert!(h.merge_series(member, "receiver", gap));
@@ -2119,6 +2153,57 @@ mod tests {
         assert_eq!((d.key, d.name, d.kind, d.percent, d.charging, d.hw, d.millivolts), (s.key, s.name, s.kind, 42, true, s.hw, 3900));
         assert!(decode_status("").is_none());
         assert!(decode_status("a\u{1F}b").is_none());
+    }
+
+    #[test]
+    fn rainy75_legacy_status_uses_the_reported_name_after_a_rename() {
+        let fields = ["bt:{1}", "Desk", "Rainy 75-1", "Bluetooth", "1", "73", "", "", "0", "0", "0", "1", "0", "", "", "", "0", "0", ""];
+        let line = fields.join(&SEP.to_string());
+        let (mut s, reported) = decode_status(&line).unwrap();
+        assert_eq!(s.kind, DeviceKind::Keyboard);
+        assert_eq!(state_label_en(&s, &Theme::dark()).0, "Charging status unknown");
+        assert_eq!(s.charge_text(), "73%");
+        s.key = "desk".into();
+        assert_eq!(decode_status(&encode_status(&s, &reported)).unwrap().0.charge_text(), "73%");
+        for other in [line.replace("Rainy 75-1", "Office"), line.replace("bt:{1}", "other"), line.replace("Bluetooth", "Other")] {
+            assert_eq!(decode_status(&other).unwrap().0.charge_text(), "73%, on battery");
+        }
+    }
+
+    #[test]
+    fn rainy75_keeps_connection_states_and_does_not_infer_full_at_100_percent() {
+        let mut s = DeviceStatus { percent: 100, level_only: true, ..Default::default() };
+        let theme = Theme::dark();
+        assert_eq!(s.status_text(), "100%");
+        assert_eq!(state_label_en(&s, &theme).0, "Charging status unknown");
+        s.awaiting_report = true;
+        assert_eq!(state_label_en(&s, &theme).0, AWAITING_REPORT_LABEL);
+        s.awaiting_report = false;
+        s.asleep = true;
+        assert_eq!(state_label_en(&s, &theme).0, "Asleep");
+        s.connected = false;
+        assert_eq!(state_label_en(&s, &theme).0, "Disconnected");
+        assert_eq!(s.charge_text(), "100%, disconnected");
+    }
+
+    #[test]
+    fn rainy75_keeps_history_without_inventing_discharge_sessions() {
+        let fields = ["bt:{1}", "Desk", "Rainy 75-1", "Bluetooth", "3", "70", "", "", "0", "0", "0", "1", "0", ""];
+        let (s, reported) = decode_status(&fields.join(&SEP.to_string())).unwrap();
+        let mut d = Dash::new(HWND::default(), s, reported, Theme::dark(), 1.0, 0);
+        d.series = vec![
+            Point { t: 100, level: 90, flags: history::START },
+            Point { t: 3700, level: 80, flags: 0 },
+            Point { t: 8000, level: 70, flags: history::START },
+        ];
+        d.recompute();
+        assert_eq!((d.stats.readings, d.stats.first_reading, d.stats.monitored_secs), (3, Some(100), 3600));
+        assert!(d.stats.discharges.is_empty() && d.stats.charges.is_empty());
+        assert_eq!(d.time_left().0, None);
+        d.status.level_only = false;
+        d.recompute();
+        assert!(!d.stats.discharges.is_empty());
+        assert!(d.time_left().0.is_some());
     }
 
     #[test]

@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Centrerad
 Charge ended {when}. = Laddningen slutade {when}.
 Charging = Laddar
+Charging status unknown = Okänd laddningsstatus
 Charging history = Laddningshistorik
 Charging. The time to full needs a measured charge first. = Laddar. Tiden till full kräver först en uppmätt laddning.
 Check for updates... = Sök efter uppdateringar...

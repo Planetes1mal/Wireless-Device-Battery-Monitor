@@ -43,6 +43,7 @@ CPU = ЦП
 Centred = По центру
 Charge ended {when}. = Заряджання завершено {when}.
 Charging = Заряджається
+Charging status unknown = Стан заряджання невідомий
 Charging history = Історія заряджань
 Charging. The time to full needs a measured charge first. = Заряджається. Для часу до повного заряду спершу потрібне виміряне заряджання.
 Check for updates... = Перевірити оновлення...

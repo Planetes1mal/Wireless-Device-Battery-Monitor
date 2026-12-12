@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Centrato
 Charge ended {when}. = Ricarica terminata {when}.
 Charging = In carica
+Charging status unknown = Stato di ricarica sconosciuto
 Charging history = Cronologia ricariche
 Charging. The time to full needs a measured charge first. = In carica. Il tempo alla carica completa richiede prima una ricarica misurata.
 Check for updates... = Controlla aggiornamenti...

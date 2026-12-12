@@ -185,6 +185,7 @@ pub struct DeviceStatus {
     pub level_text: String,
     /// Level of the spare battery in the device's charging dock; None = no dock, or it is empty.
     pub dock_percent: Option<i32>,
+    pub level_only: bool,
     pub charging: bool,
     /// A voltage trend suggests charging, without a confirmed power state.
     pub charging_estimated: bool,
@@ -226,6 +227,7 @@ impl Default for DeviceStatus {
             buds: None,
             level_text: String::new(),
             dock_percent: None,
+            level_only: false,
             charging: false,
             charging_estimated: false,
             full: false,
@@ -351,6 +353,8 @@ impl DeviceStatus {
             AWAITING_REPORT_LABEL
         } else if self.asleep {
             n_("asleep, last known level")
+        } else if self.level_only {
+            return self.level();
         } else if self.shows_full() {
             n_("fully charged")
         } else if self.charging || self.is_charging_estimated() {

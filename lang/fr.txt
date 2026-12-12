@@ -43,6 +43,7 @@ CPU = CPU
 Centred = Centré
 Charge ended {when}. = Charge terminée {when}.
 Charging = En charge
+Charging status unknown = État de charge inconnu
 Charging history = Historique de charge
 Charging. The time to full needs a measured charge first. = En charge. Le temps restant avant la charge complète nécessite d'abord une charge mesurée.
 Check for updates... = Rechercher des mises à jour...
